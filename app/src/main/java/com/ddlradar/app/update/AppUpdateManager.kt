@@ -256,10 +256,19 @@ class AppUpdateManager(
         for (candidateUrl in manifestCandidates) {
             val fallback = runCatching {
                 val parsed = fetchFromCustomManifest(candidateUrl)
-                val finalApkUrl = if (mirrorPrefix.isNotBlank()) {
-                    applyMirrorPrefix(parsed.downloadUrl, mirrorPrefix)
+                val resolvedApkUrl = if (
+                    parsed.downloadUrl.contains("githubusercontent.com", ignoreCase = true) &&
+                    parsed.versionName.isNotBlank()
+                ) {
+                    val fileName = parsed.downloadUrl.substringAfterLast('/').substringBefore('?')
+                    "https://github.com/$normalizedRepo/releases/download/v${parsed.versionName}/$fileName"
                 } else {
                     parsed.downloadUrl
+                }
+                val finalApkUrl = if (mirrorPrefix.isNotBlank()) {
+                    applyMirrorPrefix(resolvedApkUrl, mirrorPrefix)
+                } else {
+                    resolvedApkUrl
                 }
                 parsed.copy(
                     downloadUrl = finalApkUrl,

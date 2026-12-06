@@ -353,7 +353,6 @@ object SourceJumpRouter {
         return JumpResult(false, JumpMode.UNAVAILABLE, failMsg)
     }
 
-    @Suppress("DEPRECATION")
     private fun openUriExternally(
         context: Context,
         uriString: String,
@@ -365,10 +364,7 @@ object SourceJumpRouter {
                 setPackage(preferredPackage)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            val canHandle = runCatching {
-                context.packageManager.queryIntentActivities(targeted, 0).isNotEmpty()
-            }.getOrDefault(false)
-            if (canHandle && runCatching { context.startActivity(targeted) }.isSuccess) {
+            if (runCatching { context.startActivity(targeted) }.isSuccess) {
                 return true
             }
         }
