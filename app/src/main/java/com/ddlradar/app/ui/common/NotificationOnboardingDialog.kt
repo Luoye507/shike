@@ -113,7 +113,7 @@ fun NotificationOnboardingDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                // Step 1: DDL Radar Notification Listener permission
+                // Step 1: Shike Notification Listener permission
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
