@@ -14,7 +14,8 @@ data class IncomingMessage(
     val notificationKey: String = "",
     val forcedPlatformId: Long? = null,
     val isManualInput: Boolean = false,
-    val imageBase64DataUrl: String? = null
+    val imageBase64DataUrl: String? = null,
+    val extraDeepLink: String = ""
 ) {
     fun combinedText(): String = listOf(title.trim(), content.trim())
         .filter { it.isNotEmpty() }

@@ -7,7 +7,7 @@ import java.net.URI
 object PlatformMatcher {
 
     private val URL_OR_SCHEME_REGEX = Regex(
-        """((?:https?://|weixin://|alipays://|mqqapi://)[^\s\u4e00-\u9fa5，。；！？、）】》"'<>]+)""",
+        """((?:https?://|weixin://|alipays://|mqqapi://|anso://|chaoxing://|fystart://|dingtalk://)[^\s\u4e00-\u9fa5，。；！？、）】》"'<>]+)""",
         RegexOption.IGNORE_CASE
     )
 
@@ -22,7 +22,9 @@ object PlatformMatcher {
     ): MatchedPlatform {
         val combined = message.combinedText()
         val combinedLower = combined.lowercase()
-        val extractedUrl = extractFirstUrlOrScheme(combined)
+        val extractedUrl = extractFirstUrlOrScheme(combined).ifBlank {
+            message.extraDeepLink.trim()
+        }
         val enabledPlatforms = platforms.filter { it.isEnabled }
 
         // 0. Explicitly selected platform (manual parse or edit)

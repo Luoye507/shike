@@ -20,8 +20,8 @@ android {
         applicationId = "com.ddlradar.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.3.1"
+        versionCode = 7
+        versionName = "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -145,7 +145,7 @@ tasks.matching { it.name == "packageDebug" }.configureEach {
                   "sha256": "$sha256",
                   "forceUpdate": false,
                   "publishedAt": "$publishedAt",
-                  "changelog": "1. 默认直连公开仓库 Luoye507/shike 的 GitHub Releases，设置页点「立即检查更新」即可直接升级\n2. 新增 GitHub 限流自动回退（update.json 直链兜底）与国内加速镜像一键切换"
+                  "changelog": "1. 点击看板任务卡片、顶部倒计时卡或桌面小组件即可直接跳转到对应作业页面（卡片保留编辑图标进详情）\n2. 看板新增「快捷直达作业页」平台入口，支持学习通/雨课堂/MOOC/智慧树/U校园网页作业兜底与微信/QQ 课程群自动复制课程名辅助直达\n3. 通知监听自动挖掘隐藏的深链与作业 URL，详情页支持一键填入常用平台作业页链接"
                 }
             """.trimIndent()
             File(debugDir, "update.json").writeText(updateJson, Charsets.UTF_8)

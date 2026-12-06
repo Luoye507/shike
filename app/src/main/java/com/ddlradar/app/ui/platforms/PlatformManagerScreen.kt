@@ -187,7 +187,7 @@ fun PlatformManagerScreen(
                             scope.launch { container.platformRepository.setListenNotifications(platform, listen) }
                         },
                         onTestJump = {
-                            SourceJumpRouter.testJumpPlatform(context, platform, showToast = true)
+                            SourceJumpRouter.jumpToPlatformHomework(context, platform, showToast = true)
                         },
                         onOpenSystemNotification = {
                             PermissionHelper.openAppNotificationSettings(
@@ -341,7 +341,7 @@ private fun PlatformConfigCard(
                 }
                 AssistChip(
                     onClick = onTestJump,
-                    label = { Text("测试跳转") },
+                    label = { Text("直达作业页") },
                     leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp)) }
                 )
                 AssistChip(

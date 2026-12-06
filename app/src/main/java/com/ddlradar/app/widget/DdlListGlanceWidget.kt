@@ -147,8 +147,8 @@ class DdlListGlanceWidget : GlanceAppWidget() {
             } else {
                 tasks.forEach { task ->
                     val urgency = CountdownFormatter.urgencyLevel(task.deadlineEpochMillis, nowMillis)
-                    val openTaskIntent = Intent(context, MainActivity::class.java).apply {
-                        putExtra(MainActivity.EXTRA_OPEN_TASK_ID, task.id)
+                    val jumpTaskIntent = Intent(context, MainActivity::class.java).apply {
+                        putExtra(MainActivity.EXTRA_JUMP_TASK_ID, task.id)
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                     }
 
@@ -172,7 +172,7 @@ class DdlListGlanceWidget : GlanceAppWidget() {
                         Column(
                             modifier = GlanceModifier
                                 .defaultWeight()
-                                .clickable(actionStartActivity(openTaskIntent))
+                                .clickable(actionStartActivity(jumpTaskIntent))
                         ) {
                             Text(
                                 text = "${task.courseName} · ${task.title}",
@@ -201,7 +201,7 @@ class DdlListGlanceWidget : GlanceAppWidget() {
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             ),
-                            modifier = GlanceModifier.clickable(actionStartActivity(openTaskIntent))
+                            modifier = GlanceModifier.clickable(actionStartActivity(jumpTaskIntent))
                         )
                         Spacer(modifier = GlanceModifier.width(6.dp))
                         Box(

@@ -12,6 +12,7 @@ import com.ddlradar.app.data.model.PlatformType
 import com.ddlradar.app.parser.ExtractionOutcome
 import com.ddlradar.app.parser.HashingUtils
 import com.ddlradar.app.parser.IncomingMessage
+import com.ddlradar.app.parser.PlatformMatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -58,7 +59,8 @@ class DdlNotificationListenerService : NotificationListenerService() {
                 title = extracted.title,
                 content = extracted.content,
                 postedAtMillis = postedAt,
-                notificationKey = notificationKey
+                notificationKey = notificationKey,
+                extraDeepLink = extracted.deepLink
             )
         }
     }
@@ -78,7 +80,8 @@ class DdlNotificationListenerService : NotificationListenerService() {
         title: String,
         content: String,
         postedAtMillis: Long,
-        notificationKey: String
+        notificationKey: String,
+        extraDeepLink: String
     ) {
         val app = applicationContext as? DdlRadarApplication ?: return
         val container = app.container
@@ -104,7 +107,8 @@ class DdlNotificationListenerService : NotificationListenerService() {
             title = title,
             content = content,
             postedAtMillis = postedAtMillis,
-            notificationKey = notificationKey
+            notificationKey = notificationKey,
+            extraDeepLink = extraDeepLink
         )
 
         val outcome = container.extractionPipeline.extract(
@@ -218,7 +222,8 @@ class DdlNotificationListenerService : NotificationListenerService() {
     private data class ExtractedText(
         val title: String,
         val content: String,
-        val hasMessagingLines: Boolean
+        val hasMessagingLines: Boolean,
+        val deepLink: String = ""
     )
 
     @Suppress("DEPRECATION")
@@ -263,10 +268,33 @@ class DdlNotificationListenerService : NotificationListenerService() {
                 else "$primaryBody\n${extrasList.joinToString(" ")}"
             }
 
+        val deepLink = extractDeepLinkFromBundle(extras, depth = 0)
+
         return ExtractedText(
             title = title.trim(),
             content = fullBody.trim(),
-            hasMessagingLines = messageLines.isNotEmpty()
+            hasMessagingLines = messageLines.isNotEmpty(),
+            deepLink = deepLink
         )
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractDeepLinkFromBundle(bundle: Bundle, depth: Int): String {
+        if (depth > 2) return ""
+        val keys = runCatching { bundle.keySet() }.getOrNull() ?: return ""
+        for (key in keys) {
+            val value = runCatching { bundle.get(key) }.getOrNull() ?: continue
+            when (value) {
+                is CharSequence -> {
+                    val url = PlatformMatcher.extractFirstUrlOrScheme(value.toString())
+                    if (url.isNotBlank()) return url
+                }
+                is Bundle -> {
+                    val nested = extractDeepLinkFromBundle(value, depth + 1)
+                    if (nested.isNotBlank()) return nested
+                }
+            }
+        }
+        return ""
     }
 }

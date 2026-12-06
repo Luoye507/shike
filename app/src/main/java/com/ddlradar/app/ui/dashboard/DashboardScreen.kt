@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -171,6 +172,36 @@ fun DashboardScreen(
     }
 
     val platformMap = remember(platforms) { platforms.associateBy { it.id } }
+    val tapCardDirectJump = settings?.tapCardDirectJump ?: true
+    val quickLaunchPlatforms = remember(platforms, resumeTick) {
+        platforms
+            .filter { it.isEnabled }
+            .filter { p ->
+                when (p.type) {
+                    PlatformType.WEBSITE -> true
+                    PlatformType.MINI_PROGRAM -> true
+                    PlatformType.NATIVE_APP -> !p.isChatApp || PermissionHelper.isAppInstalled(context, p.packageName)
+                }
+            }
+            .sortedWith(
+                compareByDescending<PlatformConfigEntity> { p ->
+                    p.targetUrlOrScheme.isNotBlank() ||
+                        (p.type == PlatformType.NATIVE_APP && PermissionHelper.isAppInstalled(context, p.packageName))
+                }.thenBy { it.isChatApp }.thenBy { it.id }
+            )
+            .take(10)
+    }
+
+    fun handleCardClick(task: DdlTaskEntity) {
+        if (tapCardDirectJump && task.status != TaskStatus.COMPLETED) {
+            val res = SourceJumpRouter.jumpToTask(context, task, platformMap[task.platformId], showToast = true)
+            if (!res.success) {
+                onOpenTask(task.id)
+            }
+        } else {
+            onOpenTask(task.id)
+        }
+    }
 
     val activeTasks = remember(allTasks) {
         allTasks.filter { it.status == TaskStatus.PENDING || it.status == TaskStatus.NEEDS_REVIEW }
@@ -347,12 +378,64 @@ fun DashboardScreen(
                     urgent24hCount = urgent24hCount,
                     reviewCount = reviewCount,
                     nowMillis = nowMillis,
+                    tapDirectJump = tapCardDirectJump,
                     onJump = { task ->
-                        SourceJumpRouter.jumpToTask(context, task, platformMap[task.platformId])
+                        val res = SourceJumpRouter.jumpToTask(context, task, platformMap[task.platformId])
+                        if (!res.success) onOpenTask(task.id)
                     },
                     onOpenDetail = { task -> onOpenTask(task.id) },
                     onOpenReview = onNavigateToInbox
                 )
+            }
+
+            if (quickLaunchPlatforms.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "快捷直达作业页（点击图标即刻跳转）",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "管理",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.clickable(onClick = onNavigateToPlatforms)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            quickLaunchPlatforms.forEach { platform ->
+                                val icon = when (platform.type) {
+                                    PlatformType.WEBSITE -> Icons.Rounded.Language
+                                    PlatformType.MINI_PROGRAM -> Icons.Rounded.Widgets
+                                    PlatformType.NATIVE_APP -> Icons.Rounded.PhoneAndroid
+                                }
+                                AssistChip(
+                                    onClick = {
+                                        val res = SourceJumpRouter.jumpToPlatformHomework(context, platform, showToast = true)
+                                        if (!res.success) {
+                                            onNavigateToPlatforms()
+                                        }
+                                    },
+                                    leadingIcon = {
+                                        Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    },
+                                    label = { Text(platform.name, style = MaterialTheme.typography.labelMedium) }
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             if (searchVisible) {
@@ -519,9 +602,12 @@ fun DashboardScreen(
                             task = task,
                             platform = platformMap[task.platformId],
                             nowMillis = nowMillis,
-                            onClick = { onOpenTask(task.id) },
+                            tapDirectJump = tapCardDirectJump,
+                            onCardClick = { handleCardClick(task) },
+                            onEditDetail = { onOpenTask(task.id) },
                             onJump = {
-                                SourceJumpRouter.jumpToTask(context, task, platformMap[task.platformId])
+                                val res = SourceJumpRouter.jumpToTask(context, task, platformMap[task.platformId])
+                                if (!res.success) onOpenTask(task.id)
                             },
                             onSyncCalendar = {
                                 CalendarSyncHelper.syncTaskToSystemCalendar(context, task)
@@ -544,9 +630,12 @@ fun DashboardScreen(
                         task = task,
                         platform = platformMap[task.platformId],
                         nowMillis = nowMillis,
-                        onClick = { onOpenTask(task.id) },
+                        tapDirectJump = tapCardDirectJump,
+                        onCardClick = { handleCardClick(task) },
+                        onEditDetail = { onOpenTask(task.id) },
                         onJump = {
-                            SourceJumpRouter.jumpToTask(context, task, platformMap[task.platformId])
+                            val res = SourceJumpRouter.jumpToTask(context, task, platformMap[task.platformId])
+                            if (!res.success) onOpenTask(task.id)
                         },
                         onSyncCalendar = {
                             CalendarSyncHelper.syncTaskToSystemCalendar(context, task)
@@ -653,6 +742,7 @@ private fun HeroCountdownCard(
     urgent24hCount: Int,
     reviewCount: Int,
     nowMillis: Long,
+    tapDirectJump: Boolean,
     onJump: (DdlTaskEntity) -> Unit,
     onOpenDetail: (DdlTaskEntity) -> Unit,
     onOpenReview: () -> Unit
@@ -668,7 +758,9 @@ private fun HeroCountdownCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = heroTask != null) { heroTask?.let(onOpenDetail) },
+            .clickable(enabled = heroTask != null) {
+                heroTask?.let { if (tapDirectJump) onJump(it) else onOpenDetail(it) }
+            },
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent)
     ) {
@@ -715,8 +807,10 @@ private fun HeroCountdownCard(
                         color = Color(0xFFE2E8F0)
                     )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
                             onClick = { onJump(heroTask) },
@@ -729,7 +823,17 @@ private fun HeroCountdownCard(
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("一键直达", fontWeight = FontWeight.Bold)
+                            Text("去写作业", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = { onOpenDetail(heroTask) },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("详情")
                         }
                         if (reviewCount > 0) {
                             OutlinedButton(
@@ -779,7 +883,9 @@ private fun DdlTaskCard(
     task: DdlTaskEntity,
     platform: PlatformConfigEntity?,
     nowMillis: Long,
-    onClick: () -> Unit,
+    tapDirectJump: Boolean,
+    onCardClick: () -> Unit,
+    onEditDetail: () -> Unit,
     onJump: () -> Unit,
     onSyncCalendar: () -> Unit,
     onToggleDone: () -> Unit
@@ -787,6 +893,7 @@ private fun DdlTaskCard(
     val isCompleted = task.status == TaskStatus.COMPLETED
     val urgency = CountdownFormatter.urgencyLevel(task.deadlineEpochMillis, nowMillis)
     val accentColor = if (isCompleted) Color(0xFF94A3B8) else urgency.color
+    val jumpTag = SourceJumpRouter.shortJumpLabel(task, platform)
     val platformIcon = when (platform?.type ?: task.sourcePlatformType) {
         PlatformType.WEBSITE -> Icons.Rounded.Language
         PlatformType.MINI_PROGRAM -> Icons.Rounded.Widgets
@@ -796,7 +903,7 @@ private fun DdlTaskCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .clickable(onClick = onCardClick),
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
@@ -937,7 +1044,10 @@ private fun DdlTaskCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         if (task.strongReminderEnabled && !isCompleted) {
                             Icon(
                                 imageVector = Icons.Rounded.NotificationsActive,
@@ -945,35 +1055,56 @@ private fun DdlTaskCard(
                                 modifier = Modifier.size(14.dp),
                                 tint = Color(0xFFEA580C)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
                             Text(
-                                text = "临期强提醒",
+                                text = if (tapDirectJump) "点卡片$jumpTag" else "临期强提醒",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFEA580C)
+                                color = Color(0xFFEA580C),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else if (!isCompleted && tapDirectJump) {
+                            Text(
+                                text = "点卡片$jumpTag",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        IconButton(
+                            onClick = onEditDetail,
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Edit,
+                                contentDescription = "编辑详情",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                         if (!isCompleted) {
                             IconButton(
                                 onClick = onSyncCalendar,
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(30.dp)
                             ) {
                                 Icon(
                                     Icons.Rounded.CalendarMonth,
                                     contentDescription = "同步到系统日历",
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
                         AssistChip(
                             onClick = onJump,
-                            label = { Text("一键直达", style = MaterialTheme.typography.labelSmall) },
+                            label = { Text("去作业页", style = MaterialTheme.typography.labelSmall) },
                             leadingIcon = {
                                 Icon(
                                     Icons.AutoMirrored.Rounded.OpenInNew,

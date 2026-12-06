@@ -23,9 +23,11 @@ import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -62,6 +64,7 @@ import com.ddlradar.app.di.AppContainer
 import com.ddlradar.app.reminder.NotificationHelper
 import com.ddlradar.app.reminder.UrgentReminderActivity
 import com.ddlradar.app.service.CalendarSyncHelper
+import com.ddlradar.app.service.HomeworkPortalPresets
 import com.ddlradar.app.service.SourceJumpRouter
 import com.ddlradar.app.ui.common.CountdownFormatter
 import kotlinx.coroutines.launch
@@ -184,6 +187,8 @@ fun TaskDetailScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    val previewTask = currentTask.copy(sourceUrl = sourceUrl)
+                    val webHomeworkUrl = SourceJumpRouter.resolveWebHomeworkUrl(previewTask, boundPlatform)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -192,16 +197,23 @@ fun TaskDetailScreen(
                     ) {
                         Button(
                             onClick = {
-                                SourceJumpRouter.jumpToTask(
-                                    context,
-                                    currentTask.copy(sourceUrl = sourceUrl),
-                                    boundPlatform
-                                )
+                                SourceJumpRouter.jumpToTask(context, previewTask, boundPlatform)
                             }
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("一键直达")
+                            Text("去写作业")
+                        }
+                        if (webHomeworkUrl.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    SourceJumpRouter.openWebHomeworkPortal(context, previewTask, boundPlatform)
+                                }
+                            ) {
+                                Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("网页作业页")
+                            }
                         }
                         OutlinedButton(
                             onClick = {
@@ -335,10 +347,23 @@ fun TaskDetailScreen(
             OutlinedTextField(
                 value = sourceUrl,
                 onValueChange = { sourceUrl = it },
-                label = { Text("一键直达链接 / 小程序短链 / URL Scheme") },
+                label = { Text("作业页面直达链接 / 小程序短链 / URL Scheme") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                HomeworkPortalPresets.QUICK_URL_PRESETS.forEach { preset ->
+                    AssistChip(
+                        onClick = { sourceUrl = preset.webHomeworkUrl },
+                        label = { Text("填 ${preset.label}", style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

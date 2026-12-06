@@ -69,7 +69,10 @@ class MainActivity : ComponentActivity() {
                 val task = container.taskRepository.getTaskById(jumpTaskId) ?: return@launch
                 val platform = task.platformId?.let { container.platformRepository.getById(it) }
                 withContext(Dispatchers.Main) {
-                    SourceJumpRouter.jumpToTask(this@MainActivity, task, platform, showToast = true)
+                    val result = SourceJumpRouter.jumpToTask(this@MainActivity, task, platform, showToast = true)
+                    if (!result.success) {
+                        incomingEvent.value = IncomingNavigationEvent(openTaskId = jumpTaskId)
+                    }
                 }
             }
             return

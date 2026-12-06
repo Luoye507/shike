@@ -62,7 +62,7 @@ class DdlCompactGlanceWidget : GlanceAppWidget() {
         nowMillis: Long
     ) {
         val intent = Intent(context, MainActivity::class.java).apply {
-            if (task != null) putExtra(MainActivity.EXTRA_OPEN_TASK_ID, task.id)
+            if (task != null) putExtra(MainActivity.EXTRA_JUMP_TASK_ID, task.id)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
 

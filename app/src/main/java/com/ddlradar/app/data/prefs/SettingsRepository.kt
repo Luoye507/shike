@@ -81,7 +81,8 @@ data class AppSettings(
     val reminderSettings: ReminderSettings = ReminderSettings(),
     val updateConfig: UpdateConfig = UpdateConfig(),
     val chatWhitelistKeywords: String = "课程,班群,作业,通知,教务,实验,小组,汇报,答辩,考试",
-    val hasCompletedNotificationGuide: Boolean = false
+    val hasCompletedNotificationGuide: Boolean = false,
+    val tapCardDirectJump: Boolean = true
 ) {
     fun chatWhitelistList(): List<String> =
         chatWhitelistKeywords
@@ -152,6 +153,7 @@ class SettingsRepository(private val context: Context) {
         private val KEY_UPDATE_GITHUB_MIRROR = stringPreferencesKey("update_github_mirror_prefix")
         private val KEY_UPDATE_AUTO_CHECK = booleanPreferencesKey("update_auto_check_on_start")
         private val KEY_UPDATE_IGNORED_VERSION = intPreferencesKey("update_ignored_version_code")
+        private val KEY_TAP_CARD_DIRECT_JUMP = booleanPreferencesKey("tap_card_direct_jump")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -197,7 +199,8 @@ class SettingsRepository(private val context: Context) {
             ),
             chatWhitelistKeywords = prefs[KEY_CHAT_WHITELIST]
                 ?: "课程,班群,作业,通知,教务,实验,小组,汇报,答辩,考试",
-            hasCompletedNotificationGuide = prefs[KEY_NOTIFICATION_GUIDE_DONE] ?: false
+            hasCompletedNotificationGuide = prefs[KEY_NOTIFICATION_GUIDE_DONE] ?: false,
+            tapCardDirectJump = prefs[KEY_TAP_CARD_DIRECT_JUMP] ?: true
         )
     }
 
@@ -254,6 +257,12 @@ class SettingsRepository(private val context: Context) {
     suspend fun setIgnoredUpdateVersion(versionCode: Int) {
         context.settingsDataStore.edit { prefs ->
             prefs[KEY_UPDATE_IGNORED_VERSION] = versionCode
+        }
+    }
+
+    suspend fun setTapCardDirectJump(enabled: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_TAP_CARD_DIRECT_JUMP] = enabled
         }
     }
 }

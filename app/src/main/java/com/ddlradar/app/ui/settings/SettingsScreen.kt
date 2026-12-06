@@ -548,6 +548,29 @@ fun SettingsScreen(
                     )
                 }
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("点击任务卡片直接跳转作业页", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "开启后点看板卡片与桌面小组件即直达作业页；点卡片编辑图标可进详情",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.tapCardDirectJump,
+                        onCheckedChange = { enabled ->
+                            scope.launch {
+                                container.settingsRepository.setTapCardDirectJump(enabled)
+                            }
+                        }
+                    )
+                }
+
                 Text("默认多阶段提醒节点", style = MaterialTheme.typography.labelMedium)
                 val allCandidateOffsets = listOf(2880, 1440, 720, 360, 120, 60, 30)
                 Row(
