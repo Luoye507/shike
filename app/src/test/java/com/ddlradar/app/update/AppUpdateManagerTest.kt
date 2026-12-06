@@ -79,5 +79,24 @@ class AppUpdateManagerTest {
 
         assertEquals("alice/shike", UpdateConfig.normalizeGithubRepo("https://github.com/alice/shike/releases"))
         assertEquals("alice/shike", UpdateConfig.normalizeGithubRepo("alice/shike"))
+        assertEquals("Luoye507/shike", UpdateConfig().githubRepo)
+    }
+
+    @Test
+    fun mirrorPrefixIsIdempotentAndGithubRedirectManifestResolvesApkUrl() {
+        val base = "https://github.com/Luoye507/shike/releases/download/v1.3.1/shike-v1.3.1.apk"
+        val once = AppUpdateManager.applyMirrorPrefix(base, "https://ghfast.top/")
+        val twice = AppUpdateManager.applyMirrorPrefix(once, "https://ghfast.top")
+        assertEquals("https://ghfast.top/$base", once)
+        assertEquals(once, twice)
+
+        val manifest = """
+            {"versionCode": 6, "versionName": "1.3.1", "apkUrl": "shike-v1.3.1.apk"}
+        """.trimIndent()
+        val parsed = manager.parseCustomManifestJson(
+            manifest,
+            "https://github.com/Luoye507/shike/releases/download/v1.3.1/update.json"
+        )
+        assertEquals(base, parsed.downloadUrl)
     }
 }

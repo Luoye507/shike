@@ -215,7 +215,8 @@ class AppUpdateManager(
             if (!response.isSuccessful) {
                 throw IllegalStateException("获取更新清单失败（HTTP ${response.code}）")
             }
-            return parseCustomManifestJson(body, url)
+            val finalUrl = response.request.url.toString()
+            return parseCustomManifestJson(body, finalUrl)
         }
     }
 
@@ -224,23 +225,52 @@ class AppUpdateManager(
         require(normalizedRepo.isNotBlank()) { "请填写正确的 GitHub 仓库格式，如：用户名/仓库名" }
 
         val apiUrl = "https://api.github.com/repos/$normalizedRepo/releases/latest"
-        val request = Request.Builder()
-            .url(apiUrl)
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "Shike-Android-Updater/${BuildConfig.VERSION_NAME}")
-            .get()
-            .build()
+        val apiAttempt = runCatching {
+            val request = Request.Builder()
+                .url(apiUrl)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "Shike-Android-Updater/${BuildConfig.VERSION_NAME}")
+                .get()
+                .build()
 
-        httpClient.newCall(request).execute().use { response ->
-            val body = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                if (response.code == 404) {
-                    throw IllegalStateException("未找到该 GitHub 仓库的 Release 发布记录（HTTP 404）")
+            httpClient.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    if (response.code == 404) {
+                        throw IllegalStateException("未找到公开的 GitHub Release（HTTP 404）")
+                    }
+                    throw IllegalStateException("请求 GitHub Releases 失败（HTTP ${response.code}）")
                 }
-                throw IllegalStateException("请求 GitHub Releases 失败（HTTP ${response.code}）")
+                parseGithubReleaseJson(body, mirrorPrefix)
             }
-            return parseGithubReleaseJson(body, mirrorPrefix)
         }
+        if (apiAttempt.isSuccess) return apiAttempt.getOrThrow()
+
+        // Fallback: fetch update.json directly from GitHub latest release download (no API rate limit; supports mirror)
+        val rawManifestUrl = "https://github.com/$normalizedRepo/releases/latest/download/update.json"
+        val manifestCandidates = buildList {
+            if (mirrorPrefix.isNotBlank()) add(applyMirrorPrefix(rawManifestUrl, mirrorPrefix))
+            add(rawManifestUrl)
+        }.distinct()
+
+        for (candidateUrl in manifestCandidates) {
+            val fallback = runCatching {
+                val parsed = fetchFromCustomManifest(candidateUrl)
+                val finalApkUrl = if (mirrorPrefix.isNotBlank()) {
+                    applyMirrorPrefix(parsed.downloadUrl, mirrorPrefix)
+                } else {
+                    parsed.downloadUrl
+                }
+                parsed.copy(
+                    downloadUrl = finalApkUrl,
+                    sourceLabel = "GitHub Releases"
+                )
+            }
+            if (fallback.isSuccess) return fallback.getOrThrow()
+        }
+
+        throw apiAttempt.exceptionOrNull()
+            ?: IllegalStateException("请求 GitHub Releases 失败，请检查网络或配置下载加速镜像")
     }
 
     internal fun parseCustomManifestJson(rawJson: String, manifestUrl: String): UpdateReleaseInfo {
@@ -340,6 +370,7 @@ class AppUpdateManager(
             val prefix = mirrorPrefix.trim()
             if (prefix.isEmpty()) return url
             val normalizedPrefix = if (prefix.endsWith("/")) prefix else "$prefix/"
+            if (url.startsWith(normalizedPrefix, ignoreCase = true)) return url
             return "$normalizedPrefix$url"
         }
 

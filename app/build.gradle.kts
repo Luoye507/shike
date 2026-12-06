@@ -20,8 +20,8 @@ android {
         applicationId = "com.ddlradar.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.3.0"
+        versionCode = 6
+        versionName = "1.3.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -117,10 +117,13 @@ tasks.matching { it.name == "packageDebug" }.configureEach {
         val builtApk = File(debugDir, "app-debug.apk")
         val vCode = android.defaultConfig.versionCode ?: 1
         val vName = android.defaultConfig.versionName ?: "1.0.0"
-        val apkFileName = "拾刻-v$vName.apk"
-        val versionedApk = File(debugDir, apkFileName)
+        val displayApkName = "拾刻-v$vName.apk"
+        val asciiApkName = "shike-v$vName.apk"
+        val versionedApk = File(debugDir, displayApkName)
+        val asciiApk = File(debugDir, asciiApkName)
         if (builtApk.exists()) {
             builtApk.copyTo(versionedApk, overwrite = true)
+            builtApk.copyTo(asciiApk, overwrite = true)
             val digest = MessageDigest.getInstance("SHA-256")
             versionedApk.inputStream().use { input ->
                 val buf = ByteArray(16 * 1024)
@@ -137,12 +140,12 @@ tasks.matching { it.name == "packageDebug" }.configureEach {
                 {
                   "versionCode": $vCode,
                   "versionName": "$vName",
-                  "apkUrl": "$apkFileName",
+                  "apkUrl": "$asciiApkName",
                   "fileSizeBytes": ${versionedApk.length()},
                   "sha256": "$sha256",
                   "forceUpdate": false,
                   "publishedAt": "$publishedAt",
-                  "changelog": "1. 新增手机应用内在线更新（支持自定义 JSON / 电脑局域网直连 / GitHub Releases）\n2. 支持启动自动静默检查、应用内进度条下载、SHA-256 完整性校验与一键调起系统安装"
+                  "changelog": "1. 默认直连公开仓库 Luoye507/shike 的 GitHub Releases，设置页点「立即检查更新」即可直接升级\n2. 新增 GitHub 限流自动回退（update.json 直链兜底）与国内加速镜像一键切换"
                 }
             """.trimIndent()
             File(debugDir, "update.json").writeText(updateJson, Charsets.UTF_8)

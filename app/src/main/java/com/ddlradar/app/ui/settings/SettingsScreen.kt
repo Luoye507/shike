@@ -145,12 +145,7 @@ fun SettingsScreen(
     var showUpdateFormatHelp by remember { mutableStateOf(false) }
 
     LaunchedEffect(settings.updateConfig) {
-        if (!updateFormInit &&
-            (settings.updateConfig.customManifestUrl.isNotBlank() ||
-                settings.updateConfig.githubRepo.isNotBlank() ||
-                settings.updateConfig.sourceMode != UpdateSourceMode.CUSTOM_JSON ||
-                !settings.updateConfig.autoCheckOnStart)
-        ) {
+        if (!updateFormInit) {
             updateSourceMode = settings.updateConfig.sourceMode
             updateCustomUrl = settings.updateConfig.customManifestUrl
             updateGithubRepo = settings.updateConfig.githubRepo
@@ -821,8 +816,8 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = updateGithubRepo,
                         onValueChange = { updateGithubRepo = it },
-                        label = { Text("GitHub 仓库（用户名/仓库名 或仓库链接）") },
-                        placeholder = { Text("如 yourname/shike") },
+                        label = { Text("GitHub 仓库（默认已绑定 Luoye507/shike）") },
+                        placeholder = { Text("如 Luoye507/shike") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -830,10 +825,26 @@ fun SettingsScreen(
                         value = updateGithubMirror,
                         onValueChange = { updateGithubMirror = it },
                         label = { Text("下载加速代理前缀（选填，国内网络推荐）") },
-                        placeholder = { Text("如 https://gh-proxy.com/（留空直连 GitHub）") },
+                        placeholder = { Text("如 https://ghfast.top/ 或留空直连 GitHub") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            "直连 GitHub" to "",
+                            "加速 ghfast.top" to "https://ghfast.top/",
+                            "加速 gh-proxy.com" to "https://gh-proxy.com/"
+                        ).forEach { (label, prefix) ->
+                            FilterChip(
+                                selected = updateGithubMirror.trim().trimEnd('/') == prefix.trimEnd('/'),
+                                onClick = { updateGithubMirror = prefix },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
                 }
 
                 Row(

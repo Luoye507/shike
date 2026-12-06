@@ -48,9 +48,9 @@ enum class UpdateSourceMode(val label: String) {
 }
 
 data class UpdateConfig(
-    val sourceMode: UpdateSourceMode = UpdateSourceMode.CUSTOM_JSON,
+    val sourceMode: UpdateSourceMode = UpdateSourceMode.GITHUB_RELEASE,
     val customManifestUrl: String = "",
-    val githubRepo: String = "",
+    val githubRepo: String = DEFAULT_GITHUB_REPO,
     val githubMirrorPrefix: String = "",
     val autoCheckOnStart: Boolean = true,
     val ignoredVersionCode: Int = 0
@@ -62,6 +62,8 @@ data class UpdateConfig(
         }
 
     companion object {
+        const val DEFAULT_GITHUB_REPO = "Luoye507/shike"
+
         fun normalizeGithubRepo(raw: String): String {
             val cleaned = raw.trim()
                 .removePrefix("https://github.com/")
@@ -168,7 +170,7 @@ class SettingsRepository(private val context: Context) {
 
         val updateMode = prefs[KEY_UPDATE_SOURCE_MODE]?.let {
             runCatching { UpdateSourceMode.valueOf(it) }.getOrNull()
-        } ?: UpdateSourceMode.CUSTOM_JSON
+        } ?: UpdateSourceMode.GITHUB_RELEASE
 
         AppSettings(
             aiConfig = AiConfig(
@@ -188,7 +190,7 @@ class SettingsRepository(private val context: Context) {
             updateConfig = UpdateConfig(
                 sourceMode = updateMode,
                 customManifestUrl = prefs[KEY_UPDATE_CUSTOM_URL] ?: "",
-                githubRepo = prefs[KEY_UPDATE_GITHUB_REPO] ?: "",
+                githubRepo = prefs[KEY_UPDATE_GITHUB_REPO] ?: UpdateConfig.DEFAULT_GITHUB_REPO,
                 githubMirrorPrefix = prefs[KEY_UPDATE_GITHUB_MIRROR] ?: "",
                 autoCheckOnStart = prefs[KEY_UPDATE_AUTO_CHECK] ?: true,
                 ignoredVersionCode = prefs[KEY_UPDATE_IGNORED_VERSION] ?: 0
