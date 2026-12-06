@@ -12,6 +12,7 @@ import com.ddlradar.app.parser.HybridExtractionPipeline
 import com.ddlradar.app.parser.OpenAiCompatibleClient
 import com.ddlradar.app.reminder.NotificationHelper
 import com.ddlradar.app.reminder.ReminderScheduler
+import com.ddlradar.app.update.AppUpdateManager
 import com.ddlradar.app.widget.WidgetRefresher
 
 class AppContainer(private val appContext: Context) {
@@ -27,6 +28,7 @@ class AppContainer(private val appContext: Context) {
 
     val aiParserClient: AiParserClient = OpenAiCompatibleClient()
     val extractionPipeline: HybridExtractionPipeline = HybridExtractionPipeline(aiParserClient)
+    val appUpdateManager: AppUpdateManager = AppUpdateManager()
 
     val notificationHelper: NotificationHelper = NotificationHelper(appContext)
     val reminderScheduler: ReminderScheduler = ReminderScheduler(

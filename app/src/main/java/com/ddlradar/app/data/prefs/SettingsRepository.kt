@@ -42,9 +42,42 @@ data class ReminderSettings(
     val notifyOnAutoCapture: Boolean = true
 )
 
+enum class UpdateSourceMode(val label: String) {
+    CUSTOM_JSON("自定义 JSON / 局域网"),
+    GITHUB_RELEASE("GitHub Releases")
+}
+
+data class UpdateConfig(
+    val sourceMode: UpdateSourceMode = UpdateSourceMode.CUSTOM_JSON,
+    val customManifestUrl: String = "",
+    val githubRepo: String = "",
+    val githubMirrorPrefix: String = "",
+    val autoCheckOnStart: Boolean = true,
+    val ignoredVersionCode: Int = 0
+) {
+    val isConfigured: Boolean
+        get() = when (sourceMode) {
+            UpdateSourceMode.CUSTOM_JSON -> customManifestUrl.trim().isNotEmpty()
+            UpdateSourceMode.GITHUB_RELEASE -> normalizeGithubRepo(githubRepo).isNotEmpty()
+        }
+
+    companion object {
+        fun normalizeGithubRepo(raw: String): String {
+            val cleaned = raw.trim()
+                .removePrefix("https://github.com/")
+                .removePrefix("http://github.com/")
+                .removePrefix("github.com/")
+                .trim('/')
+            val parts = cleaned.split('/').filter { it.isNotBlank() }
+            return if (parts.size >= 2) "${parts[0]}/${parts[1]}" else ""
+        }
+    }
+}
+
 data class AppSettings(
     val aiConfig: AiConfig = AiConfig(),
     val reminderSettings: ReminderSettings = ReminderSettings(),
+    val updateConfig: UpdateConfig = UpdateConfig(),
     val chatWhitelistKeywords: String = "课程,班群,作业,通知,教务,实验,小组,汇报,答辩,考试",
     val hasCompletedNotificationGuide: Boolean = false
 ) {
@@ -110,6 +143,13 @@ class SettingsRepository(private val context: Context) {
         private val KEY_NOTIFY_AUTO_CAPTURE = booleanPreferencesKey("notify_on_auto_capture")
         private val KEY_CHAT_WHITELIST = stringPreferencesKey("chat_whitelist_keywords")
         private val KEY_NOTIFICATION_GUIDE_DONE = booleanPreferencesKey("notification_guide_done")
+
+        private val KEY_UPDATE_SOURCE_MODE = stringPreferencesKey("update_source_mode")
+        private val KEY_UPDATE_CUSTOM_URL = stringPreferencesKey("update_custom_manifest_url")
+        private val KEY_UPDATE_GITHUB_REPO = stringPreferencesKey("update_github_repo")
+        private val KEY_UPDATE_GITHUB_MIRROR = stringPreferencesKey("update_github_mirror_prefix")
+        private val KEY_UPDATE_AUTO_CHECK = booleanPreferencesKey("update_auto_check_on_start")
+        private val KEY_UPDATE_IGNORED_VERSION = intPreferencesKey("update_ignored_version_code")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -126,6 +166,10 @@ class SettingsRepository(private val context: Context) {
             ?.ifEmpty { null }
             ?: listOf(1440, 360, 120, 30)
 
+        val updateMode = prefs[KEY_UPDATE_SOURCE_MODE]?.let {
+            runCatching { UpdateSourceMode.valueOf(it) }.getOrNull()
+        } ?: UpdateSourceMode.CUSTOM_JSON
+
         AppSettings(
             aiConfig = AiConfig(
                 presetId = prefs[KEY_AI_PRESET] ?: "deepseek",
@@ -140,6 +184,14 @@ class SettingsRepository(private val context: Context) {
                 strongReminderThresholdMinutes = prefs[KEY_STRONG_THRESHOLD] ?: 120,
                 globalStrongReminderEnabled = prefs[KEY_STRONG_ENABLED] ?: true,
                 notifyOnAutoCapture = prefs[KEY_NOTIFY_AUTO_CAPTURE] ?: true
+            ),
+            updateConfig = UpdateConfig(
+                sourceMode = updateMode,
+                customManifestUrl = prefs[KEY_UPDATE_CUSTOM_URL] ?: "",
+                githubRepo = prefs[KEY_UPDATE_GITHUB_REPO] ?: "",
+                githubMirrorPrefix = prefs[KEY_UPDATE_GITHUB_MIRROR] ?: "",
+                autoCheckOnStart = prefs[KEY_UPDATE_AUTO_CHECK] ?: true,
+                ignoredVersionCode = prefs[KEY_UPDATE_IGNORED_VERSION] ?: 0
             ),
             chatWhitelistKeywords = prefs[KEY_CHAT_WHITELIST]
                 ?: "课程,班群,作业,通知,教务,实验,小组,汇报,答辩,考试",
@@ -183,6 +235,23 @@ class SettingsRepository(private val context: Context) {
     suspend fun setNotificationGuideCompleted(completed: Boolean) {
         context.settingsDataStore.edit { prefs ->
             prefs[KEY_NOTIFICATION_GUIDE_DONE] = completed
+        }
+    }
+
+    suspend fun saveUpdateConfig(config: UpdateConfig) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_UPDATE_SOURCE_MODE] = config.sourceMode.name
+            prefs[KEY_UPDATE_CUSTOM_URL] = config.customManifestUrl.trim()
+            prefs[KEY_UPDATE_GITHUB_REPO] = config.githubRepo.trim()
+            prefs[KEY_UPDATE_GITHUB_MIRROR] = config.githubMirrorPrefix.trim()
+            prefs[KEY_UPDATE_AUTO_CHECK] = config.autoCheckOnStart
+            prefs[KEY_UPDATE_IGNORED_VERSION] = config.ignoredVersionCode
+        }
+    }
+
+    suspend fun setIgnoredUpdateVersion(versionCode: Int) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_UPDATE_IGNORED_VERSION] = versionCode
         }
     }
 }

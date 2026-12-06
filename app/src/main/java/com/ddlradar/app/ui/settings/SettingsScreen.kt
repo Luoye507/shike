@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -69,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.ddlradar.app.BuildConfig
 import com.ddlradar.app.data.backup.BackupManager
 import com.ddlradar.app.data.db.RawNotificationLogEntity
 import com.ddlradar.app.data.model.LogDecision
@@ -78,6 +80,8 @@ import com.ddlradar.app.data.prefs.AiConfig
 import com.ddlradar.app.data.prefs.AppSettings
 import com.ddlradar.app.data.prefs.ReminderSettings
 import com.ddlradar.app.data.prefs.SettingsRepository
+import com.ddlradar.app.data.prefs.UpdateConfig
+import com.ddlradar.app.data.prefs.UpdateSourceMode
 import com.ddlradar.app.di.AppContainer
 import com.ddlradar.app.parser.ExtractionOutcome
 import com.ddlradar.app.parser.HashingUtils
@@ -85,8 +89,11 @@ import com.ddlradar.app.parser.IncomingMessage
 import com.ddlradar.app.reminder.NotificationHelper
 import com.ddlradar.app.reminder.PermissionHelper
 import com.ddlradar.app.reminder.UrgentReminderActivity
+import com.ddlradar.app.ui.common.AppUpdateDialog
 import com.ddlradar.app.ui.common.CountdownFormatter
 import com.ddlradar.app.ui.common.NotificationOnboardingDialog
+import com.ddlradar.app.update.UpdateCheckResult
+import com.ddlradar.app.update.UpdateReleaseInfo
 import com.ddlradar.app.widget.WidgetRefresher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -124,6 +131,34 @@ fun SettingsScreen(
     var backupStatusText by remember { mutableStateOf<String?>(null) }
     var simStatusText by remember { mutableStateOf<String?>(null) }
     var isSimulating by remember { mutableStateOf(false) }
+
+    // Editable OTA Update form state
+    var updateFormInit by remember { mutableStateOf(false) }
+    var updateSourceMode by remember { mutableStateOf(settings.updateConfig.sourceMode) }
+    var updateCustomUrl by remember { mutableStateOf(settings.updateConfig.customManifestUrl) }
+    var updateGithubRepo by remember { mutableStateOf(settings.updateConfig.githubRepo) }
+    var updateGithubMirror by remember { mutableStateOf(settings.updateConfig.githubMirrorPrefix) }
+    var updateAutoCheck by remember { mutableStateOf(settings.updateConfig.autoCheckOnStart) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateStatusText by remember { mutableStateOf<String?>(null) }
+    var pendingUpdateRelease by remember { mutableStateOf<UpdateReleaseInfo?>(null) }
+    var showUpdateFormatHelp by remember { mutableStateOf(false) }
+
+    LaunchedEffect(settings.updateConfig) {
+        if (!updateFormInit &&
+            (settings.updateConfig.customManifestUrl.isNotBlank() ||
+                settings.updateConfig.githubRepo.isNotBlank() ||
+                settings.updateConfig.sourceMode != UpdateSourceMode.CUSTOM_JSON ||
+                !settings.updateConfig.autoCheckOnStart)
+        ) {
+            updateSourceMode = settings.updateConfig.sourceMode
+            updateCustomUrl = settings.updateConfig.customManifestUrl
+            updateGithubRepo = settings.updateConfig.githubRepo
+            updateGithubMirror = settings.updateConfig.githubMirrorPrefix
+            updateAutoCheck = settings.updateConfig.autoCheckOnStart
+            updateFormInit = true
+        }
+    }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -751,7 +786,203 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            // 7. In-App OTA Online Update
+            SettingsSectionCard(title = "应用在线更新（当前 v${BuildConfig.VERSION_NAME}）") {
+                Text(
+                    "支持 GitHub Releases 或自定义 JSON / 电脑局域网直连更新，应用内进度条下载并校验 SHA-256 后自动调起系统安装。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    UpdateSourceMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = updateSourceMode == mode,
+                            onClick = { updateSourceMode = mode },
+                            label = { Text(mode.label) }
+                        )
+                    }
+                }
+
+                if (updateSourceMode == UpdateSourceMode.CUSTOM_JSON) {
+                    OutlinedTextField(
+                        value = updateCustomUrl,
+                        onValueChange = { updateCustomUrl = it },
+                        label = { Text("更新清单 URL（update.json）") },
+                        placeholder = { Text("如 http://192.168.1.5:8765/update.json 或 https://.../update.json") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = updateGithubRepo,
+                        onValueChange = { updateGithubRepo = it },
+                        label = { Text("GitHub 仓库（用户名/仓库名 或仓库链接）") },
+                        placeholder = { Text("如 yourname/shike") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = updateGithubMirror,
+                        onValueChange = { updateGithubMirror = it },
+                        label = { Text("下载加速代理前缀（选填，国内网络推荐）") },
+                        placeholder = { Text("如 https://gh-proxy.com/（留空直连 GitHub）") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("启动 App 时自动静默检查更新", style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = updateAutoCheck,
+                        onCheckedChange = { enabled ->
+                            updateAutoCheck = enabled
+                            scope.launch {
+                                container.settingsRepository.saveUpdateConfig(
+                                    UpdateConfig(
+                                        sourceMode = updateSourceMode,
+                                        customManifestUrl = updateCustomUrl.trim(),
+                                        githubRepo = updateGithubRepo.trim(),
+                                        githubMirrorPrefix = updateGithubMirror.trim(),
+                                        autoCheckOnStart = enabled,
+                                        ignoredVersionCode = settings.updateConfig.ignoredVersionCode
+                                    )
+                                )
+                            }
+                        }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                container.settingsRepository.saveUpdateConfig(
+                                    UpdateConfig(
+                                        sourceMode = updateSourceMode,
+                                        customManifestUrl = updateCustomUrl.trim(),
+                                        githubRepo = updateGithubRepo.trim(),
+                                        githubMirrorPrefix = updateGithubMirror.trim(),
+                                        autoCheckOnStart = updateAutoCheck,
+                                        ignoredVersionCode = 0
+                                    )
+                                )
+                                Toast.makeText(context, "更新源配置已保存", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("保存配置")
+                    }
+
+                    Button(
+                        enabled = !isCheckingUpdate,
+                        onClick = {
+                            scope.launch {
+                                isCheckingUpdate = true
+                                updateStatusText = null
+                                val cfg = UpdateConfig(
+                                    sourceMode = updateSourceMode,
+                                    customManifestUrl = updateCustomUrl.trim(),
+                                    githubRepo = updateGithubRepo.trim(),
+                                    githubMirrorPrefix = updateGithubMirror.trim(),
+                                    autoCheckOnStart = updateAutoCheck,
+                                    ignoredVersionCode = 0
+                                )
+                                container.settingsRepository.saveUpdateConfig(cfg)
+                                when (val res = container.appUpdateManager.checkForUpdate(cfg)) {
+                                    is UpdateCheckResult.Available -> {
+                                        updateStatusText = "发现新版本 v${res.release.versionName}！"
+                                        pendingUpdateRelease = res.release
+                                    }
+                                    is UpdateCheckResult.UpToDate -> {
+                                        updateStatusText = "当前已是最新版本（v${res.currentVersionName} · Build ${res.currentVersionCode}）"
+                                        Toast.makeText(context, "当前已是最新版本", Toast.LENGTH_SHORT).show()
+                                    }
+                                    is UpdateCheckResult.NotConfigured -> {
+                                        updateStatusText = "请先填写 update.json 地址或 GitHub 仓库后再检查更新"
+                                    }
+                                    is UpdateCheckResult.Error -> {
+                                        updateStatusText = "检查失败：${res.message}"
+                                    }
+                                }
+                                isCheckingUpdate = false
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (isCheckingUpdate) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("立即检查更新")
+                    }
+                }
+
+                if (updateStatusText != null) {
+                    Text(
+                        text = updateStatusText!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (updateStatusText!!.startsWith("检查失败") || updateStatusText!!.startsWith("请先")) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            Color(0xFF059669)
+                        }
+                    )
+                }
+
+                TextButton(
+                    onClick = { showUpdateFormatHelp = !showUpdateFormatHelp }
+                ) {
+                    Text(if (showUpdateFormatHelp) "收起更新源格式与局域网推送说明" else "查看 update.json 格式 / 电脑局域网直连更新说明")
+                }
+
+                if (showUpdateFormatHelp) {
+                    Text(
+                        text = """
+                            1. 电脑局域网免数据线更新：每次打包都会在 outputs/apk/debug/ 自动生成 update.json 与 APK；在电脑运行 scripts/serve-ota.ps1，把输出的 http://电脑IP:8765/update.json 填入上方即可一键 Wi-Fi 更新。
+                            2. 云端静态托管（Gitee/Cloudflare Pages/OSS）：把 update.json 和对应 APK 放在同一目录，apkUrl 支持直接写相对文件名（如 "拾刻-v1.4.0.apk"）。
+                            3. GitHub Releases：只需新建 Release 并上传 .apk 附件（Tag 如 v1.4.0），即可自动识别更新。
+                        """.trimIndent(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
+    }
+
+    pendingUpdateRelease?.let { release ->
+        AppUpdateDialog(
+            release = release,
+            updateManager = container.appUpdateManager,
+            onDismiss = { pendingUpdateRelease = null },
+            onSkipVersion = { versionCode ->
+                scope.launch {
+                    container.settingsRepository.setIgnoredUpdateVersion(versionCode)
+                }
+            }
+        )
     }
 
     if (showGuideDialog) {

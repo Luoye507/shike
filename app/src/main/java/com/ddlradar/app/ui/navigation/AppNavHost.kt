@@ -19,6 +19,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -32,12 +33,17 @@ import androidx.navigation.navArgument
 import com.ddlradar.app.IncomingNavigationEvent
 import com.ddlradar.app.data.model.TaskStatus
 import com.ddlradar.app.di.AppContainer
+import com.ddlradar.app.ui.common.AppUpdateDialog
 import com.ddlradar.app.ui.dashboard.DashboardScreen
 import com.ddlradar.app.ui.detail.TaskDetailScreen
 import com.ddlradar.app.ui.inbox.InboxScreen
 import com.ddlradar.app.ui.parse.QuickParseScreen
 import com.ddlradar.app.ui.platforms.PlatformManagerScreen
 import com.ddlradar.app.ui.settings.SettingsScreen
+import com.ddlradar.app.update.UpdateCheckResult
+import com.ddlradar.app.update.UpdateReleaseInfo
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private object Routes {
     const val DASHBOARD = "dashboard"
@@ -68,9 +74,29 @@ fun DdlRadarApp(
     val allTasks by container.taskRepository.observeAllTasks().collectAsState(initial = emptyList())
     val reviewCount = remember(allTasks) { allTasks.count { it.status == TaskStatus.NEEDS_REVIEW } }
 
+    val scope = rememberCoroutineScope()
     var pendingShareSubject by remember { mutableStateOf<String?>(null) }
     var pendingShareText by remember { mutableStateOf<String?>(null) }
     var pendingShareImageUri by remember { mutableStateOf<String?>(null) }
+    var startupUpdateRelease by remember { mutableStateOf<UpdateReleaseInfo?>(null) }
+
+    // Silent startup update check (runs once per session if user configured an update feed)
+    LaunchedEffect(Unit) {
+        delay(1500L)
+        val updateConfig = container.settingsRepository.getSettingsSnapshot().updateConfig
+        if (updateConfig.isConfigured && updateConfig.autoCheckOnStart) {
+            val result = container.appUpdateManager.checkForUpdate(updateConfig)
+            if (result is UpdateCheckResult.Available) {
+                val release = result.release
+                val isSkipped = !release.forceUpdate &&
+                    release.versionCode > 0 &&
+                    release.versionCode == updateConfig.ignoredVersionCode
+                if (!isSkipped) {
+                    startupUpdateRelease = release
+                }
+            }
+        }
+    }
 
     LaunchedEffect(incomingEvent?.eventId) {
         val event = incomingEvent ?: return@LaunchedEffect
@@ -220,5 +246,18 @@ fun DdlRadarApp(
                 )
             }
         }
+    }
+
+    startupUpdateRelease?.let { release ->
+        AppUpdateDialog(
+            release = release,
+            updateManager = container.appUpdateManager,
+            onDismiss = { startupUpdateRelease = null },
+            onSkipVersion = { versionCode ->
+                scope.launch {
+                    container.settingsRepository.setIgnoredUpdateVersion(versionCode)
+                }
+            }
+        )
     }
 }
