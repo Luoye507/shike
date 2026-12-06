@@ -25,5 +25,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "DdlRadar"
+rootProject.name = "Shike"
 include(":app")
