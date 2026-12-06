@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">拾刻</string>
+    <string name="notification_listener_label">拾刻 · 作业通知自动解析</string>
+    <string name="widget_list_label">拾刻 · DDL 看板</string>
+    <string name="widget_list_description">在桌面集中查看最近 4 条课程作业与考试 DDL 倒计时</string>
+    <string name="widget_compact_label">拾刻 · 最急倒计时</string>
+    <string name="widget_compact_description">大字号锁定距离最近的一条截止任务，防止遗漏</string>
+    <string name="channel_standard_name">DDL 常规提醒</string>
+    <string name="channel_standard_desc">截止前 24 小时 / 6 小时常规通知提醒</string>
+    <string name="channel_urgent_name">DDL 临期强提醒</string>
+    <string name="channel_urgent_desc">临近截止的高优先级闹钟级与全屏提醒</string>
+    <string name="channel_capture_name">新 DDL 自动捕获提示</string>
+    <string name="channel_capture_desc">自动从课程通知中识别到新 DDL 时的静默汇总提示</string>
+</resources>
