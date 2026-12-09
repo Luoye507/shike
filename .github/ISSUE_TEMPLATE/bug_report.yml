@@ -1,0 +1,40 @@
+name: 缺陷报告
+description: 报告可复现的问题
+title: "[缺陷] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 请勿在报告中包含真实通知、个人信息或 API 密钥。
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本
+      placeholder: 例如 1.5.0 (8)
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Android 版本与设备
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 描述触发问题的操作。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期行为
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+    validations:
+      required: true

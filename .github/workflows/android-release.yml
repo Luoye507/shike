@@ -118,6 +118,8 @@ jobs:
           apk="shike-$tag.apk"
           apk_path="$output_dir/$apk"
 
+          cp "$output_dir/Shike-v$version_name-c$version_code-debug.apk" "$apk_path"
+
           requested_tag="$SOURCE_TAG"
           if [[ -z "$requested_tag" && "$GITHUB_REF_TYPE" == 'tag' ]]; then
             requested_tag="$GITHUB_REF_NAME"
