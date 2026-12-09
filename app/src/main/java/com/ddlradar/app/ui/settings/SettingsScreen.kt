@@ -305,15 +305,31 @@ fun SettingsScreen(
                     supportingText = { Text("包含这些词的群聊/通知优先放行，其余私聊直接本地拦截") },
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            container.settingsRepository.saveChatWhitelistKeywords(chatWhitelist)
-                            Toast.makeText(context, "已保存群聊白名单关键词", Toast.LENGTH_SHORT).show()
-                        }
-                    }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("保存白名单关键词")
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                container.settingsRepository.saveChatWhitelistKeywords(chatWhitelist)
+                                Toast.makeText(context, "已保存群聊白名单关键词", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    ) {
+                        Text("保存白名单关键词")
+                    }
+                    TextButton(
+                        onClick = {
+                            chatWhitelist = AppSettings.DEFAULT_CHAT_WHITELIST
+                            scope.launch {
+                                container.settingsRepository.saveChatWhitelistKeywords(AppSettings.DEFAULT_CHAT_WHITELIST)
+                                Toast.makeText(context, "已恢复默认白名单关键词", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    ) {
+                        Text("恢复默认")
+                    }
                 }
             }
             }

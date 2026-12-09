@@ -22,7 +22,7 @@ data class ReminderSettings(
 )
 
 enum class UpdateSourceMode(val label: String) {
-    CUSTOM_JSON("鑷畾锟?JSON / 灞€鍩熺綉"),
+    CUSTOM_JSON("自定义 JSON / 局域网"),
     GITHUB_RELEASE("GitHub Releases")
 }
 
@@ -58,15 +58,41 @@ data class UpdateConfig(
 data class AppSettings(
     val reminderSettings: ReminderSettings = ReminderSettings(),
     val updateConfig: UpdateConfig = UpdateConfig(),
-    val chatWhitelistKeywords: String = "璇剧▼,鐝兢,浣滀笟,閫氱煡,鏁欏姟,瀹為獙,灏忕粍,姹囨姤,绛旇京,鑰冭瘯",
+    val chatWhitelistKeywords: String = DEFAULT_CHAT_WHITELIST,
     val hasCompletedNotificationGuide: Boolean = false,
     val tapCardDirectJump: Boolean = true
 ) {
     fun chatWhitelistList(): List<String> =
-        chatWhitelistKeywords
-            .split(',', ';', '\n')
+        sanitizeChatWhitelist(chatWhitelistKeywords)
+            .split(',', '，', ';', '；', '\n', '、')
             .map { it.trim() }
             .filter { it.isNotEmpty() }
+
+    companion object {
+        const val DEFAULT_CHAT_WHITELIST = "课程,班群,作业,通知,教务,实验,小组,汇报,答辩,考试"
+
+        private val MOJIBAKE_MARKERS = listOf(
+            "璇剧▼",
+            "鐝兢",
+            "浣滀笟",
+            "閫氱煡",
+            "鏁欏姟",
+            "瀹為獙",
+            "灏忕粍",
+            "姹囨姤",
+            "绛旇京",
+            "鑰冭瘯"
+        )
+
+        fun isMojibakeWhitelist(value: String): Boolean =
+            value.contains('\uFFFD') || MOJIBAKE_MARKERS.any { value.contains(it) }
+
+        fun sanitizeChatWhitelist(raw: String?): String = when {
+            raw == null -> DEFAULT_CHAT_WHITELIST
+            isMojibakeWhitelist(raw) -> DEFAULT_CHAT_WHITELIST
+            else -> raw
+        }
+    }
 }
 
 class SettingsRepository(private val context: Context) {
@@ -126,8 +152,7 @@ class SettingsRepository(private val context: Context) {
                 autoCheckOnStart = prefs[KEY_UPDATE_AUTO_CHECK] ?: true,
                 ignoredVersionCode = prefs[KEY_UPDATE_IGNORED_VERSION] ?: 0
             ),
-            chatWhitelistKeywords = prefs[KEY_CHAT_WHITELIST]
-                ?: "璇剧▼,鐝兢,浣滀笟,閫氱煡,鏁欏姟,瀹為獙,灏忕粍,姹囨姤,绛旇京,鑰冭瘯",
+            chatWhitelistKeywords = AppSettings.sanitizeChatWhitelist(prefs[KEY_CHAT_WHITELIST]),
             hasCompletedNotificationGuide = prefs[KEY_NOTIFICATION_GUIDE_DONE] ?: false,
             tapCardDirectJump = prefs[KEY_TAP_CARD_DIRECT_JUMP] ?: true
         )
@@ -156,7 +181,7 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun saveChatWhitelistKeywords(keywords: String) {
         context.settingsDataStore.edit { prefs ->
-            prefs[KEY_CHAT_WHITELIST] = keywords.trim()
+            prefs[KEY_CHAT_WHITELIST] = AppSettings.sanitizeChatWhitelist(keywords).trim()
         }
     }
 

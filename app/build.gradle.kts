@@ -20,8 +20,8 @@ android {
         applicationId = "com.ddlradar.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.5.1"
+        versionCode = 10
+        versionName = "1.5.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -143,7 +143,7 @@ tasks.matching { it.name == "packageDebug" }.configureEach {
                   "sha256": "$sha256",
                   "forceUpdate": false,
                   "publishedAt": "$publishedAt",
-                  "changelog": "1. 新增微信/QQ/钉钉/企微/飞书课程群名精准清洗与记录（自动去除未读条数角标）\n2. 点击课程群作业直达时优先复制精准群名辅助搜索，详情页与 JSON 备份恢复同步支持群名字段\n3. 新增 Room 数据库 v1→v2 无损迁移，老版本覆盖升级数据零丢失"
+                  "changelog": "1. 修复设置页课程群白名单关键词及更新源标签乱码问题，并自动修复旧版本已保存的乱码白名单、新增一键恢复默认\n2. 重构看板顶部视觉布局：统一品牌渐变总览卡（待办/紧急/已完成统计 + 最近截止倒计时 + 一键直达）、分区式快捷直达收纳条与单行整合筛选栏\n3. 修复任务卡片标题缺失、截止时钟图标显示异常及卡片点击直达作业页开关未生效问题"
                 }
             """.trimIndent()
             File(debugDir, "update.json").writeText(updateJson, Charsets.UTF_8)

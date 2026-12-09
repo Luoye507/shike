@@ -2,9 +2,11 @@ package com.ddlradar.app.ui.dashboard
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,13 +31,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
@@ -43,9 +52,12 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +70,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -78,7 +91,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ddlradar.app.data.db.DdlTaskEntity
@@ -93,6 +108,7 @@ import com.ddlradar.app.reminder.PermissionHelper
 import com.ddlradar.app.service.SourceJumpRouter
 import com.ddlradar.app.ui.common.CountdownFormatter
 import com.ddlradar.app.ui.common.NotificationOnboardingDialog
+import com.ddlradar.app.ui.common.UrgencyLevel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -119,6 +135,7 @@ fun DashboardScreen(
 
     var selectedFilter by remember { mutableStateOf(DashboardTabFilter.ACTIVE) }
     var selectedPlatformId by remember { mutableStateOf<Long?>(null) }
+    var platformMenuExpanded by remember { mutableStateOf(false) }
     var searchVisible by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var groupByCourse by remember { mutableStateOf(false) }
@@ -179,6 +196,9 @@ fun DashboardScreen(
         allTasks.filter { it.status == TaskStatus.PENDING || it.status == TaskStatus.NEEDS_REVIEW }
             .sortedBy { it.deadlineEpochMillis }
     }
+    val heroTask = activeTasks.firstOrNull()
+    val enabledPlatforms = remember(platforms) { platforms.filter { it.isEnabled } }
+    val selectedPlatform = selectedPlatformId?.let { platformMap[it] }
     val summary = remember(allTasks, boundaryNowMillis) { summarizeTasks(allTasks, boundaryNowMillis) }
     val urgent24hCount = summary.urgent24hCount
     val completedCount = summary.completedCount
@@ -195,9 +215,22 @@ fun DashboardScreen(
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surface
+                ),
                 title = {
                     Column {
-                        Text("拾刻", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "拾刻",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "全平台 DDL 防漏看板",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 },
                 actions = {
@@ -215,8 +248,30 @@ fun DashboardScreen(
                             contentDescription = "搜索 DDL"
                         )
                     }
-                    TextButton(onClick = onNavigateToPlatforms) {
-                        Text("自定义平台")
+                    Surface(
+                        onClick = onNavigateToPlatforms,
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                        modifier = Modifier.padding(end = 12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Apps,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = "平台",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
                     }
                 }
             )
@@ -247,22 +302,42 @@ fun DashboardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            item(key = "hero_overview") {
+                DashboardHeroCard(
+                    summary = summary,
+                    heroTask = heroTask,
+                    selectedFilter = selectedFilter,
+                    onSelectFilter = { selectedFilter = it },
+                    onJumpHero = { task ->
+                        val res = SourceJumpRouter.jumpToTask(context, task, platformMap[task.platformId])
+                        if (!res.success) onOpenTask(task.id)
+                    },
+                    onOpenHero = { task -> onOpenTask(task.id) }
+                )
+            }
+
             if (!listenerGranted || settings?.hasCompletedNotificationGuide == false) {
-                item {
+                item(key = "listener_banner") {
+                    val isDark = isSystemInDarkTheme()
+                    val bannerBg = if (isDark) Color(0xFF3F2B08) else Color(0xFFFEF3C7)
+                    val bannerTitle = if (isDark) Color(0xFFFDE68A) else Color(0xFF78350F)
+                    val bannerBody = if (isDark) Color(0xFFFCD34D).copy(alpha = 0.85f) else Color(0xFF92400E)
+                    val bannerAccent = if (isDark) Color(0xFFFBBF24) else Color(0xFFB45309)
+
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { showGuideDialog = true },
                         shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF3C7))
+                        colors = CardDefaults.cardColors(containerColor = bannerBg)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -274,89 +349,51 @@ fun DashboardScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.NotificationsActive,
                                     contentDescription = null,
-                                    tint = Color(0xFFB45309)
+                                    tint = bannerAccent,
+                                    modifier = Modifier.size(20.dp)
                                 )
                                 Column {
                                     Text(
                                         text = if (!listenerGranted) "尚未开启自动捕获通知监听" else "请确认常用平台系统通知已打开",
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = Color(0xFF78350F),
+                                        color = bannerTitle,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "打开学习通、雨课堂、微信/QQ 等平台通知后即可自动提取作业 DDL",
+                                        text = "开启学习通、雨课堂、微信/QQ 通知即可自动提取作业 DDL",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFF92400E)
+                                        color = bannerBody
                                     )
                                 }
                             }
-                            TextButton(onClick = { showGuideDialog = true }) {
-                                Text("去设置", color = Color(0xFFB45309), fontWeight = FontWeight.Bold)
+                            TextButton(
+                                onClick = { showGuideDialog = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text("去设置", color = bannerAccent, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
-                }
-            }
-
-            item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("待办 ${summary.activeCount} 项", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    if (urgent24hCount > 0) Text("紧急 $urgent24hCount", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
                 }
             }
 
             if (quickLaunchPlatforms.isNotEmpty()) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "快捷直达作业页（点击图标即刻跳转）",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "管理",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.clickable(onClick = onNavigateToPlatforms)
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            quickLaunchPlatforms.forEach { platform ->
-                                val icon = when (platform.type) {
-                                    PlatformType.WEBSITE -> Icons.Rounded.Language
-                                    PlatformType.MINI_PROGRAM -> Icons.Rounded.Widgets
-                                    PlatformType.NATIVE_APP -> Icons.Rounded.PhoneAndroid
-                                }
-                                AssistChip(
-                                    onClick = {
-                                        val res = SourceJumpRouter.jumpToPlatformHomework(context, platform, showToast = true)
-                                        if (!res.success) {
-                                            onNavigateToPlatforms()
-                                        }
-                                    },
-                                    leadingIcon = {
-                                        Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp))
-                                    },
-                                    label = { Text(platform.name, style = MaterialTheme.typography.labelMedium) }
-                                )
+                item(key = "quick_launch_dock") {
+                    QuickLaunchDock(
+                        platforms = quickLaunchPlatforms,
+                        onLaunch = { platform ->
+                            val res = SourceJumpRouter.jumpToPlatformHomework(context, platform, showToast = true)
+                            if (!res.success) {
+                                onNavigateToPlatforms()
                             }
-                        }
-                    }
+                        },
+                        onManagePlatforms = onNavigateToPlatforms
+                    )
                 }
             }
 
             if (searchVisible) {
-                item {
+                item(key = "search_bar") {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
@@ -376,12 +413,13 @@ fun DashboardScreen(
                 }
             }
 
-            item {
+            item(key = "unified_filter_bar") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     DashboardTabFilter.entries.forEach { tab ->
                         FilterChip(
@@ -397,46 +435,74 @@ fun DashboardScreen(
                             }
                         )
                     }
+
+                    if (enabledPlatforms.isNotEmpty()) {
+                        Box {
+                            FilterChip(
+                                selected = selectedPlatform != null,
+                                onClick = { platformMenuExpanded = true },
+                                label = {
+                                    Text(selectedPlatform?.name ?: "全部平台")
+                                },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = "选择平台筛选",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            )
+                            DropdownMenu(
+                                expanded = platformMenuExpanded,
+                                onDismissRequest = { platformMenuExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("全部平台") },
+                                    trailingIcon = if (selectedPlatformId == null) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        selectedPlatformId = null
+                                        platformMenuExpanded = false
+                                    }
+                                )
+                                enabledPlatforms.forEach { platform ->
+                                    val icon = when (platform.type) {
+                                        PlatformType.WEBSITE -> Icons.Rounded.Language
+                                        PlatformType.MINI_PROGRAM -> Icons.Rounded.Widgets
+                                        PlatformType.NATIVE_APP -> Icons.Rounded.PhoneAndroid
+                                    }
+                                    val suffix = when (platform.type) {
+                                        PlatformType.WEBSITE -> " · 网页"
+                                        PlatformType.MINI_PROGRAM -> " · 小程序"
+                                        PlatformType.NATIVE_APP -> ""
+                                    }
+                                    DropdownMenuItem(
+                                        leadingIcon = {
+                                            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        text = { Text("${platform.name}$suffix") },
+                                        trailingIcon = if (selectedPlatformId == platform.id) {
+                                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                        } else null,
+                                        onClick = {
+                                            selectedPlatformId = platform.id
+                                            platformMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     FilterChip(
                         selected = groupByCourse,
                         onClick = { groupByCourse = !groupByCourse },
                         leadingIcon = {
                             Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
-                        label = { Text("按课程分组") }
+                        label = { Text("按课程") }
                     )
-                }
-            }
-
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = selectedPlatformId == null,
-                        onClick = { selectedPlatformId = null },
-                        label = { Text("全部平台") }
-                    )
-                    platforms.filter { it.isEnabled }.forEach { platform ->
-                        FilterChip(
-                            selected = selectedPlatformId == platform.id,
-                            onClick = {
-                                selectedPlatformId = if (selectedPlatformId == platform.id) null else platform.id
-                            },
-                            label = {
-                                Text(
-                                    when (platform.type) {
-                                        PlatformType.WEBSITE -> "${platform.name}·网页"
-                                        PlatformType.MINI_PROGRAM -> "${platform.name}·小程序"
-                                        PlatformType.NATIVE_APP -> platform.name
-                                    }
-                                )
-                            }
-                        )
-                    }
                 }
             }
 
@@ -487,7 +553,8 @@ fun DashboardScreen(
                         DdlTaskCard(
                             task = task,
                             platform = platformMap[task.platformId],
-                            onCardClick = { onOpenTask(task.id) },
+                            tapCardDirectJump = tapCardDirectJump,
+                            onOpenDetail = { onOpenTask(task.id) },
                             onJump = {
                                 val res = SourceJumpRouter.jumpToTask(context, task, platformMap[task.platformId])
                                 if (!res.success) onOpenTask(task.id)
@@ -509,7 +576,8 @@ fun DashboardScreen(
                     DdlTaskCard(
                         task = task,
                         platform = platformMap[task.platformId],
-                        onCardClick = { onOpenTask(task.id) },
+                        tapCardDirectJump = tapCardDirectJump,
+                        onOpenDetail = { onOpenTask(task.id) },
                         onJump = {
                             val res = SourceJumpRouter.jumpToTask(context, task, platformMap[task.platformId])
                             if (!res.success) onOpenTask(task.id)
@@ -566,10 +634,360 @@ fun DashboardScreen(
 }
 
 @Composable
+private fun DashboardHeroCard(
+    summary: DashboardSummary,
+    heroTask: DdlTaskEntity?,
+    selectedFilter: DashboardTabFilter,
+    onSelectFilter: (DashboardTabFilter) -> Unit,
+    onJumpHero: (DdlTaskEntity) -> Unit,
+    onOpenHero: (DdlTaskEntity) -> Unit
+) {
+    val isDark = isSystemInDarkTheme()
+    val gradientColors = if (isDark) {
+        listOf(Color(0xFF1E3A8A), Color(0xFF0C4A6E))
+    } else {
+        listOf(Color(0xFF1D4ED8), Color(0xFF0284C7))
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Brush.linearGradient(gradientColors))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HeroStatPill(
+                    label = "待办",
+                    value = summary.activeCount.toString(),
+                    selected = selectedFilter == DashboardTabFilter.ACTIVE,
+                    highlightValue = false,
+                    onClick = { onSelectFilter(DashboardTabFilter.ACTIVE) },
+                    modifier = Modifier.weight(1f)
+                )
+                HeroStatPill(
+                    label = "24h 紧急",
+                    value = summary.urgent24hCount.toString(),
+                    selected = selectedFilter == DashboardTabFilter.URGENT_24H,
+                    highlightValue = summary.urgent24hCount > 0,
+                    onClick = { onSelectFilter(DashboardTabFilter.URGENT_24H) },
+                    modifier = Modifier.weight(1f)
+                )
+                HeroStatPill(
+                    label = "已完成",
+                    value = summary.completedCount.toString(),
+                    selected = selectedFilter == DashboardTabFilter.COMPLETED,
+                    highlightValue = false,
+                    onClick = { onSelectFilter(DashboardTabFilter.COMPLETED) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            HorizontalDivider(color = Color.White.copy(alpha = 0.16f))
+
+            if (heroTask != null) {
+                val heroUrgency = CountdownFormatter.urgencyLevel(heroTask.deadlineEpochMillis)
+                val countdownColor = if (
+                    heroUrgency == UrgencyLevel.OVERDUE || heroUrgency == UrgencyLevel.CRITICAL
+                ) {
+                    Color(0xFFFDE68A)
+                } else {
+                    Color.White
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            color = Color.White.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = "最近截止 · ${heroTask.taskType.label}",
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.92f)
+                            )
+                        }
+                        LiveTaskCountdownBadge(
+                            deadlineAt = heroTask.deadlineEpochMillis,
+                            color = countdownColor,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+
+                    Text(
+                        text = "【${heroTask.courseName}】${heroTask.title}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            modifier = Modifier.size(13.dp),
+                            tint = Color.White.copy(alpha = 0.82f)
+                        )
+                        Text(
+                            text = "${CountdownFormatter.formatDeadlineShort(heroTask.deadlineEpochMillis)} · ${heroTask.sourcePlatformName}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            onClick = { onJumpHero(heroTask) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = Color(0xFF1D4ED8)
+                                )
+                                Text(
+                                    text = "直达作业页",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF1D4ED8)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = { onOpenHero(heroTask) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "查看详情",
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "当前全部清空",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "暂无待办 DDL，开启监听或点右下角随时记一条",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.84f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroStatPill(
+    label: String,
+    value: String,
+    selected: Boolean,
+    highlightValue: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = Color.White.copy(alpha = if (selected) 0.22f else 0.12f),
+        border = if (selected) BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)) else null
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (highlightValue) Color(0xFFFDE68A) else Color.White
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.82f),
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickLaunchDock(
+    platforms: List<PlatformConfigEntity>,
+    onLaunch: (PlatformConfigEntity) -> Unit,
+    onManagePlatforms: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "快捷直达作业页",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onManagePlatforms)
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "管理",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                platforms.forEach { platform ->
+                    val icon = when (platform.type) {
+                        PlatformType.WEBSITE -> Icons.Rounded.Language
+                        PlatformType.MINI_PROGRAM -> Icons.Rounded.Widgets
+                        PlatformType.NATIVE_APP -> Icons.Rounded.PhoneAndroid
+                    }
+                    Surface(
+                        onClick = { onLaunch(platform) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            width = 0.6.dp,
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = platform.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun DdlTaskCard(
     task: DdlTaskEntity,
     platform: PlatformConfigEntity?,
-    onCardClick: () -> Unit,
+    tapCardDirectJump: Boolean,
+    onOpenDetail: () -> Unit,
     onJump: () -> Unit,
     onToggleDone: () -> Unit
 ) {
@@ -585,9 +1003,12 @@ private fun DdlTaskCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onCardClick),
+            .clickable {
+                if (tapCardDirectJump && !isCompleted) onJump() else onOpenDetail()
+            },
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Row(
@@ -663,13 +1084,33 @@ private fun DdlTaskCard(
                     }
                 }
 
+                Text(
+                    text = task.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isCompleted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                    textDecoration = if (isCompleted) TextDecoration.LineThrough else TextDecoration.None,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (task.submissionRequirement.isNotBlank()) {
+                    Text(
+                        text = task.submissionRequirement,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Rounded.Language,
+                            imageVector = Icons.Rounded.Schedule,
                             contentDescription = null,
                             modifier = Modifier.size(14.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -705,10 +1146,20 @@ private fun DdlTaskCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Spacer(Modifier.weight(1f))
+                    IconButton(
+                        onClick = onOpenDetail,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "编辑详情",
+                            modifier = Modifier.size(17.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         AssistChip(
@@ -746,7 +1197,11 @@ private fun DdlTaskCard(
 }
 
 @Composable
-private fun LiveTaskCountdownBadge(deadlineAt: Long, color: Color) {
+private fun LiveTaskCountdownBadge(
+    deadlineAt: Long,
+    color: Color,
+    style: TextStyle = MaterialTheme.typography.labelLarge
+) {
     var nowMillis by remember(deadlineAt) { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(deadlineAt) {
         while (true) {
@@ -758,7 +1213,7 @@ private fun LiveTaskCountdownBadge(deadlineAt: Long, color: Color) {
     }
     Text(
         text = CountdownFormatter.formatLiveCountdown(deadlineAt, nowMillis),
-        style = MaterialTheme.typography.labelLarge,
+        style = style,
         color = color,
         fontWeight = FontWeight.Bold
     )
@@ -925,7 +1380,7 @@ private fun QuickAddTaskDialog(
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Rounded.Language, contentDescription = null)
+                    Icon(Icons.Rounded.Schedule, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("截止：${CountdownFormatter.formatDeadlineFull(deadlineMillis)}")
                 }
