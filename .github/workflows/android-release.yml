@@ -115,10 +115,11 @@ jobs:
           sha256="$(jq -er '.sha256 | strings | select(test("^[0-9a-fA-F]{64}$")) | ascii_downcase' "$manifest")"
 
           tag="v$version_name"
+          source_apk="Shike-v$version_name-c$version_code-debug.apk"
           apk="shike-$tag.apk"
           apk_path="$output_dir/$apk"
 
-          cp "$output_dir/Shike-v$version_name-c$version_code-debug.apk" "$apk_path"
+          cp "$output_dir/$source_apk" "$apk_path"
 
           requested_tag="$SOURCE_TAG"
           if [[ -z "$requested_tag" && "$GITHUB_REF_TYPE" == 'tag' ]]; then
@@ -129,7 +130,7 @@ jobs:
             exit 1
           fi
 
-          jq -e --arg apk "$apk" '.apkUrl == $apk' "$manifest" > /dev/null
+          jq -e --arg apk "$apk" --arg src "$source_apk" '.apkUrl == $apk or .apkUrl == $src' "$manifest" > /dev/null
           (
             cd "$output_dir"
             printf '%s  %s\n' "$sha256" "$apk" | sha256sum --check --strict

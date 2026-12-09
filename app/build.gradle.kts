@@ -143,7 +143,7 @@ tasks.matching { it.name == "packageDebug" }.configureEach {
                   "sha256": "$sha256",
                   "forceUpdate": false,
                   "publishedAt": "$publishedAt",
-                  "changelog": "1. 点击看板任务卡片、顶部倒计时卡或桌面小组件即可直接跳转到对应作业页面（卡片保留编辑图标进详情）\n2. 看板新增「快捷直达作业页」平台入口，支持学习通/雨课堂/MOOC/智慧树/U校园网页作业兜底与微信/QQ 课程群自动复制课程名辅助直达\n3. 通知监听自动挖掘隐藏的深链与作业 URL，详情页支持一键填入常用平台作业页链接"
+                  "changelog": "1. 全面升级为纯本地极速文本识别（免联网、免 API Key、隐私数据零上传）\n2. 通知捕获新增有界队列与内容指纹防抖，大幅降低重复抓取与积压风险\n3. 简化 Material 3 看板并优化局部低功耗倒计时，保留点击卡片与小组件直达作业页\n4. 升级 Room 事务化 JSON 备份恢复与 Android 12+ 闹钟权限弹性兼容策略"
                 }
             """.trimIndent()
             File(debugDir, "update.json").writeText(updateJson, Charsets.UTF_8)
