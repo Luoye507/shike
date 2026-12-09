@@ -19,7 +19,7 @@ object BackupManager {
 
     suspend fun exportToJson(container: AppContainer): String = withContext(Dispatchers.IO) {
         val settings = container.settingsRepository.getSettingsSnapshot()
-        json.encodeToString(BackupPayload.serializer(), BackupPayload(
+        encodeBackup(BackupPayload(
             schemaVersion = CURRENT_SCHEMA_VERSION,
             exportedAtMillis = System.currentTimeMillis(),
             chatWhitelistKeywords = settings.chatWhitelistKeywords,
@@ -29,16 +29,12 @@ object BackupManager {
             platforms = container.platformRepository.getAll().map { p -> PlatformBackupDto(
                 p.name, p.type.name, p.packageName, p.hostApp.name, p.targetUrlOrScheme, p.matchKeywords, p.colorHex,
                 p.isEnabled, p.isBuiltIn, p.listenNotifications, p.isChatApp) },
-            tasks = container.taskRepository.getAllTasksSync().map { t -> TaskBackupDto(
-                t.title, t.courseName, t.taskType.name, t.deadlineEpochMillis, t.isDeadlineConfirmed, t.locationOrPlatform,
-                t.submissionRequirement, t.sourcePlatformName, t.sourcePlatformType.name, t.sourcePackageName,
-                t.sourceMiniProgramHost.name, t.sourceUrl, t.rawMessage, t.parseSource.name, t.parseConfidence,
-                t.dedupFingerprint, t.status.name, t.strongReminderEnabled) }
+            tasks = container.taskRepository.getAllTasksSync().map(TaskBackupDto::fromEntity)
         ))
     }
 
     suspend fun importFromJson(container: AppContainer, rawJson: String): Result<BackupRestoreSummary> = withContext(Dispatchers.IO) {
-        val payload = try { json.decodeFromString(BackupPayload.serializer(), rawJson).also(::validatePayload) }
+        val payload = try { decodeBackup(rawJson) }
         catch (e: Exception) { return@withContext Result.failure(e) }
         try {
             val result = container.database.withTransaction {
@@ -72,15 +68,7 @@ object BackupManager {
                     if ((dto.dedupFingerprint.isNotBlank() && dto.dedupFingerprint in fingerprints) || key in keys) skipped++
                     else {
                         val type = enumValue<PlatformType>("tasks.sourcePlatformType", dto.sourcePlatformType)
-                        tasks.insert(DdlTaskEntity(platformId = ids["${type.name}|${dto.sourcePlatformName}"], title = dto.title,
-                            courseName = dto.courseName, taskType = enumValue("tasks.taskType", dto.taskType),
-                            deadlineEpochMillis = dto.deadlineEpochMillis, isDeadlineConfirmed = dto.isDeadlineConfirmed,
-                            locationOrPlatform = dto.locationOrPlatform, submissionRequirement = dto.submissionRequirement,
-                            sourcePlatformName = dto.sourcePlatformName, sourcePlatformType = type, sourcePackageName = dto.sourcePackageName,
-                            sourceMiniProgramHost = enumValue("tasks.sourceMiniProgramHost", dto.sourceMiniProgramHost), sourceUrl = dto.sourceUrl,
-                            rawMessage = dto.rawMessage, parseSource = enumValue("tasks.parseSource", dto.parseSource),
-                            parseConfidence = dto.parseConfidence, dedupFingerprint = dto.dedupFingerprint,
-                            status = enumValue("tasks.status", dto.status), strongReminderEnabled = dto.strongReminderEnabled))
+                        tasks.insert(dto.toEntity(ids["${type.name}|${dto.sourcePlatformName}"]))
                         if (dto.dedupFingerprint.isNotBlank()) fingerprints += dto.dedupFingerprint
                         keys += key; imported++
                     }
@@ -97,8 +85,14 @@ object BackupManager {
     }
 
     internal fun validateBackup(rawJson: String) {
-        validatePayload(json.decodeFromString(BackupPayload.serializer(), rawJson))
+        decodeBackup(rawJson)
     }
+
+    internal fun encodeBackup(payload: BackupPayload): String =
+        json.encodeToString(BackupPayload.serializer(), payload)
+
+    internal fun decodeBackup(rawJson: String): BackupPayload =
+        json.decodeFromString(BackupPayload.serializer(), rawJson).also(::validatePayload)
 
     private fun validatePayload(p: BackupPayload) {
         require(p.schemaVersion != null && p.schemaVersion in 1..CURRENT_SCHEMA_VERSION) {
@@ -119,18 +113,39 @@ object BackupManager {
     private inline fun <reified T : Enum<T>> enumValue(field: String, value: String): T = try { enumValueOf<T>(value) }
     catch (e: IllegalArgumentException) { throw IllegalArgumentException("Invalid $field: '$value'", e) }
 
-    @Serializable private data class BackupPayload(val schemaVersion: Int? = null, val exportedAtMillis: Long = 0L,
+    @Serializable internal data class BackupPayload(val schemaVersion: Int? = null, val exportedAtMillis: Long = 0L,
         val chatWhitelistKeywords: String = "", val reminderSettings: ReminderBackupDto? = null,
         val platforms: List<PlatformBackupDto> = emptyList(), val tasks: List<TaskBackupDto> = emptyList())
-    @Serializable private data class ReminderBackupDto(val defaultOffsetsMinutes: List<Int> = listOf(1440,360,60),
+    @Serializable internal data class ReminderBackupDto(val defaultOffsetsMinutes: List<Int> = listOf(1440,360,60),
         val strongReminderThresholdMinutes: Int = 120, val globalStrongReminderEnabled: Boolean = true, val notifyOnAutoCapture: Boolean = true)
-    @Serializable private data class PlatformBackupDto(val name: String, val type: String, val packageName: String = "",
+    @Serializable internal data class PlatformBackupDto(val name: String, val type: String, val packageName: String = "",
         val hostApp: String = "NONE", val targetUrlOrScheme: String = "", val matchKeywords: String = "", val colorHex: Long = 0xFF2563EB,
         val isEnabled: Boolean = true, val isBuiltIn: Boolean = false, val listenNotifications: Boolean = true, val isChatApp: Boolean = false)
-    @Serializable private data class TaskBackupDto(val title: String, val courseName: String, val taskType: String = "HOMEWORK",
+    @Serializable internal data class TaskBackupDto(val title: String, val courseName: String, val taskType: String = "HOMEWORK",
         val deadlineEpochMillis: Long, val isDeadlineConfirmed: Boolean = true, val locationOrPlatform: String = "",
         val submissionRequirement: String = "", val sourcePlatformName: String = "手动录入", val sourcePlatformType: String = "NATIVE_APP",
         val sourcePackageName: String = "", val sourceMiniProgramHost: String = "NONE", val sourceUrl: String = "", val rawMessage: String = "",
         val parseSource: String = "MANUAL", val parseConfidence: Float = 1f, val dedupFingerprint: String = "", val status: String = "PENDING",
-        val strongReminderEnabled: Boolean = true)
+        val strongReminderEnabled: Boolean = true, val sourceChatName: String = "") {
+        fun toEntity(platformId: Long? = null): DdlTaskEntity = DdlTaskEntity(
+            platformId = platformId, title = title, courseName = courseName,
+            taskType = enumValue("tasks.taskType", taskType), deadlineEpochMillis = deadlineEpochMillis,
+            isDeadlineConfirmed = isDeadlineConfirmed, locationOrPlatform = locationOrPlatform,
+            submissionRequirement = submissionRequirement, sourcePlatformName = sourcePlatformName,
+            sourcePlatformType = enumValue("tasks.sourcePlatformType", sourcePlatformType),
+            sourcePackageName = sourcePackageName, sourceMiniProgramHost = enumValue("tasks.sourceMiniProgramHost", sourceMiniProgramHost),
+            sourceUrl = sourceUrl, sourceChatName = sourceChatName, rawMessage = rawMessage,
+            parseSource = enumValue("tasks.parseSource", parseSource), parseConfidence = parseConfidence,
+            dedupFingerprint = dedupFingerprint, status = enumValue("tasks.status", status), strongReminderEnabled = strongReminderEnabled
+        )
+
+        companion object {
+            fun fromEntity(t: DdlTaskEntity): TaskBackupDto = TaskBackupDto(
+                t.title, t.courseName, t.taskType.name, t.deadlineEpochMillis, t.isDeadlineConfirmed, t.locationOrPlatform,
+                t.submissionRequirement, t.sourcePlatformName, t.sourcePlatformType.name, t.sourcePackageName,
+                t.sourceMiniProgramHost.name, t.sourceUrl, t.rawMessage, t.parseSource.name, t.parseConfidence,
+                t.dedupFingerprint, t.status.name, t.strongReminderEnabled, t.sourceChatName
+            )
+        }
+    }
 }

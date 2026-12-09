@@ -75,6 +75,7 @@ class TaskRepository(
                 candidate.deadlineEpochMillis != existing.deadlineEpochMillis ||
                 (candidate.submissionRequirement.length > existing.submissionRequirement.length) ||
                 (candidate.sourceUrl.isNotBlank() && existing.sourceUrl.isBlank()) ||
+                (candidate.sourceChatName.isNotBlank() && existing.sourceChatName != candidate.sourceChatName) ||
                 (candidate.sourceNotificationKey.isNotBlank() && existing.sourceNotificationKey != candidate.sourceNotificationKey)
 
             if (!shouldUpdate) {
@@ -86,6 +87,7 @@ class TaskRepository(
                 locationOrPlatform = candidate.locationOrPlatform.ifBlank { existing.locationOrPlatform },
                 submissionRequirement = candidate.submissionRequirement.ifBlank { existing.submissionRequirement },
                 sourceUrl = candidate.sourceUrl.ifBlank { existing.sourceUrl },
+                sourceChatName = candidate.sourceChatName.ifBlank { existing.sourceChatName },
                 sourceNotificationKey = candidate.sourceNotificationKey.ifBlank { existing.sourceNotificationKey },
                 rawMessage = if (candidate.rawMessage.length > existing.rawMessage.length) candidate.rawMessage else existing.rawMessage,
                 updatedAt = System.currentTimeMillis()
@@ -100,6 +102,7 @@ class TaskRepository(
                 val extended = sameCourse.copy(
                     deadlineEpochMillis = candidate.deadlineEpochMillis,
                     isDeadlineConfirmed = true,
+                    sourceChatName = candidate.sourceChatName.ifBlank { sameCourse.sourceChatName },
                     rawMessage = "${sameCourse.rawMessage}\n[延期更新] ${candidate.rawMessage}".trim(),
                     updatedAt = System.currentTimeMillis()
                 )

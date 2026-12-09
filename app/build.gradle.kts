@@ -20,8 +20,8 @@ android {
         applicationId = "com.ddlradar.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.5.0"
+        versionCode = 9
+        versionName = "1.5.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -143,7 +143,7 @@ tasks.matching { it.name == "packageDebug" }.configureEach {
                   "sha256": "$sha256",
                   "forceUpdate": false,
                   "publishedAt": "$publishedAt",
-                  "changelog": "1. 全面升级为纯本地极速文本识别（免联网、免 API Key、隐私数据零上传）\n2. 通知捕获新增有界队列与内容指纹防抖，大幅降低重复抓取与积压风险\n3. 简化 Material 3 看板并优化局部低功耗倒计时，保留点击卡片与小组件直达作业页\n4. 升级 Room 事务化 JSON 备份恢复与 Android 12+ 闹钟权限弹性兼容策略"
+                  "changelog": "1. 新增微信/QQ/钉钉/企微/飞书课程群名精准清洗与记录（自动去除未读条数角标）\n2. 点击课程群作业直达时优先复制精准群名辅助搜索，详情页与 JSON 备份恢复同步支持群名字段\n3. 新增 Room 数据库 v1→v2 无损迁移，老版本覆盖升级数据零丢失"
                 }
             """.trimIndent()
             File(debugDir, "update.json").writeText(updateJson, Charsets.UTF_8)

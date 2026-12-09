@@ -1,5 +1,6 @@
 package com.ddlradar.app.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -72,6 +73,8 @@ data class DdlTaskEntity(
     val sourcePackageName: String = "",
     val sourceMiniProgramHost: MiniProgramHost = MiniProgramHost.NONE,
     val sourceNotificationKey: String = "",
+    @ColumnInfo(defaultValue = "''")
+    val sourceChatName: String = "",
     val sourceUrl: String = "",
     val rawMessage: String = "",
     val parseSource: ParseSource = ParseSource.MANUAL,

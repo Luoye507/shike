@@ -15,6 +15,39 @@ import java.time.ZonedDateTime
 
 class HybridExtractionPipelineTest {
 
+    @Test fun chatNotificationNamesFlowIntoEveryCapturedCandidate() = runTest {
+        val packages = listOf("com.tencent.mm", "com.tencent.mobileqq", "com.tencent.tim",
+            "com.alibaba.android.rimet", "com.tencent.wework", "com.ss.android.lark", "custom.chat")
+        packages.forEach { pkg ->
+            val chat = PlatformConfigEntity(id = 99, name = "聊天应用", type = com.ddlradar.app.data.model.PlatformType.NATIVE_APP,
+                packageName = pkg, isChatApp = pkg == "custom.chat")
+            val outcome = HybridExtractionPipeline(zone).extract(IncomingMessage(packageName = pkg, appLabel = "聊天应用",
+                title = "[2条] 软件工程课程群（5条）", content = "《软件工程》实验报告明天23:59前提交",
+                postedAtMillis = refMillis), listOf(chat), AppSettings())
+            assertTrue(pkg, outcome is ExtractionOutcome.Success)
+            assertEquals("软件工程课程群", (outcome as ExtractionOutcome.Success).candidate.task.sourceChatName)
+        }
+    }
+
+    @Test fun genericTitlesNonChatNotificationsAndManualInputHaveNoChatName() = runTest {
+        val base = IncomingMessage(packageName = "com.tencent.mm", appLabel = "微信", title = "微信（5条）",
+            content = "《软件工程》实验报告明天23:59前提交", postedAtMillis = refMillis)
+        listOf(base, base.copy(packageName = "com.chaoxing.mobile", title = "作业通知"),
+            base.copy(title = "手动解析", isManualInput = true)).forEach { message ->
+            val outcome = HybridExtractionPipeline(zone).extract(message, platforms, AppSettings())
+            assertTrue(outcome is ExtractionOutcome.Success)
+            assertEquals("", (outcome as ExtractionOutcome.Success).candidate.task.sourceChatName)
+        }
+    }
+
+    @Test fun chatNameIsRetainedWhenContentMatchesATeachingPlatform() = runTest {
+        val outcome = HybridExtractionPipeline(zone).extract(IncomingMessage(packageName = "com.tencent.mm", appLabel = "微信",
+            title = "软件工程课程群 (3条新消息)", content = "《软件工程》实验报告明天23:59前提交至学习通",
+            postedAtMillis = refMillis), platforms, AppSettings())
+        assertTrue(outcome is ExtractionOutcome.Success)
+        assertEquals("软件工程课程群", (outcome as ExtractionOutcome.Success).candidate.task.sourceChatName)
+    }
+
     private val zone = ZoneId.of("Asia/Shanghai")
     private val refMillis = ZonedDateTime.of(2026, 12, 6, 14, 0, 0, 0, zone)
         .toInstant().toEpochMilli()

@@ -39,11 +39,18 @@ class HybridExtractionPipeline(
             locals.single().confidence == ParseConfidence.LOW && !message.isManualInput) {
             return ExtractionOutcome.RejectedByNoise("本地规则未提取到有效任务或截止时间")
         }
+        val sourcePlatform = platforms.firstOrNull { it.packageName.equals(message.packageName, ignoreCase = true) &&
+            it.packageName.isNotBlank() }
+        val sourceChatName = if (!message.isManualInput && ChatNameCleaner.isChatApp(message.packageName,
+                sourcePlatform?.isChatApp == true || matched.platform?.isChatApp == true)) {
+            ChatNameCleaner.clean(message.title, message.appLabel)
+        } else ""
         return ExtractionOutcome.Success(locals.map { local ->
             buildCandidateFromLocal(
                 message = message,
                 matched = local.matchedPlatformOverride ?: matched,
                 local = local,
+                sourceChatName = sourceChatName,
                 settings = settings,
                 note = if (locals.size > 1) "本地规则批量拆出 ${locals.size} 条 DDL" else "本地规则引擎提取"
             )
@@ -54,6 +61,7 @@ class HybridExtractionPipeline(
         message: IncomingMessage,
         matched: MatchedPlatform,
         local: LocalParseResult,
+        sourceChatName: String,
         settings: AppSettings,
         note: String = "本地规则引擎提取"
     ): ParsedTaskCandidate {
@@ -74,6 +82,7 @@ class HybridExtractionPipeline(
             locationOrPlatform = local.locationOrPlatform,
             submissionRequirement = local.submissionRequirement,
             sourceUrl = local.extractedUrl,
+            sourceChatName = sourceChatName,
             parseSource = ParseSource.LOCAL_RULE,
             confidence = local.confidence.score,
             status = status,
@@ -97,6 +106,7 @@ class HybridExtractionPipeline(
         locationOrPlatform: String,
         submissionRequirement: String,
         sourceUrl: String,
+        sourceChatName: String,
         parseSource: ParseSource,
         confidence: Float,
         status: TaskStatus,
@@ -124,6 +134,7 @@ class HybridExtractionPipeline(
             sourcePackageName = hostPkg,
             sourceMiniProgramHost = miniHost,
             sourceNotificationKey = message.notificationKey,
+            sourceChatName = sourceChatName,
             sourceUrl = sourceUrl,
             rawMessage = message.combinedText(),
             parseSource = parseSource,

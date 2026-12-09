@@ -12,6 +12,22 @@ import org.junit.Test
 
 class SourceJumpRouterTest {
 
+    @Test fun fallbackSearchPrefersExactChatNameThenValidCourseThenTitle() {
+        val task = DdlTaskEntity(title = "实验报告", courseName = "软件工程", deadlineEpochMillis = 1,
+            sourcePlatformName = "微信", sourcePackageName = "com.tencent.mm", sourceChatName = " 软件工程课程群 ")
+        assertEquals("软件工程课程群", SourceJumpRouter.fallbackSearchHint(task))
+        assertEquals("自动复制「软件工程课程群」并打开微信，粘贴搜索直达", SourceJumpRouter.describeJumpCapability(task))
+        assertEquals("已复制「软件工程课程群」，请在微信中粘贴搜索直达",
+            SourceJumpRouter.chatAssistMessage(SourceJumpRouter.fallbackSearchHint(task), "微信"))
+        assertEquals("软件工程", SourceJumpRouter.fallbackSearchHint(task.copy(sourceChatName = "  ")))
+        listOf("未分类课程", " 未分类课程 ", "", "  ").forEach { course ->
+            val fallback = task.copy(sourceChatName = "", courseName = course)
+            assertEquals("实验报告", SourceJumpRouter.fallbackSearchHint(fallback))
+            assertEquals("自动复制「实验报告」并打开微信，粘贴搜索直达", SourceJumpRouter.describeJumpCapability(fallback))
+        }
+        assertEquals("进群交作业", SourceJumpRouter.shortJumpLabel(task.copy(sourcePackageName = "com.ss.android.lark")))
+    }
+
     @Test
     fun homeworkPortalPresetsResolveKnownChineseUniversityPlatforms() {
         val chaoxing = HomeworkPortalPresets.resolve("com.chaoxing.mobile", "学习通")

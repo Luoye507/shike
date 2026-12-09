@@ -13,6 +13,7 @@ import com.ddlradar.app.data.db.DdlTaskEntity
 import com.ddlradar.app.data.db.PlatformConfigEntity
 import com.ddlradar.app.data.model.MiniProgramHost
 import com.ddlradar.app.data.model.PlatformType
+import com.ddlradar.app.parser.ChatNameCleaner
 
 enum class JumpMode {
     LIVE_NOTIFICATION_INTENT,
@@ -75,13 +76,13 @@ object HomeworkPortalPresets {
 
 object SourceJumpRouter {
 
-    private val CHAT_PACKAGES = setOf(
-        "com.tencent.mm",
-        "com.tencent.mobileqq",
-        "com.tencent.tim",
-        "com.alibaba.android.rimet",
-        "com.tencent.wework"
-    )
+    internal fun fallbackSearchHint(task: DdlTaskEntity): String =
+        task.sourceChatName.trim().ifBlank {
+            task.courseName.trim().takeIf { it.isNotEmpty() && it != "未分类课程" } ?: task.title.trim()
+        }
+
+    internal fun chatAssistMessage(searchHint: String, platformName: String): String =
+        "已复制「$searchHint」，请在${platformName}中粘贴搜索直达"
 
     fun resolveWebHomeworkUrl(
         task: DdlTaskEntity,
@@ -107,7 +108,7 @@ object SourceJumpRouter {
         val platformType = platform?.type ?: task.sourcePlatformType
         val pkg = task.sourcePackageName.ifBlank { platform?.effectiveHostPackage().orEmpty() }
         val name = platform?.name ?: task.sourcePlatformName
-        val isChat = platform?.isChatApp == true || pkg.lowercase() in CHAT_PACKAGES
+        val isChat = ChatNameCleaner.isChatApp(pkg, platform?.isChatApp == true)
 
         return when {
             effectiveUrl.isNotBlank() && platformType == PlatformType.WEBSITE -> "直达网页"
@@ -133,7 +134,7 @@ object SourceJumpRouter {
         val miniHost = platform?.hostApp?.takeIf { it != MiniProgramHost.NONE } ?: task.sourceMiniProgramHost
         val pkg = task.sourcePackageName.ifBlank { platform?.effectiveHostPackage().orEmpty() }
         val name = platform?.name ?: task.sourcePlatformName
-        val isChat = platform?.isChatApp == true || pkg.lowercase() in CHAT_PACKAGES
+        val isChat = ChatNameCleaner.isChatApp(pkg, platform?.isChatApp == true)
         val webPreset = HomeworkPortalPresets.resolve(pkg, name)
 
         return when {
@@ -142,7 +143,7 @@ object SourceJumpRouter {
             effectiveUrl.isNotBlank() -> "一键直达作业链接（优先目标 App / 浏览器）"
             platformType == PlatformType.MINI_PROGRAM && miniHost != MiniProgramHost.NONE ->
                 "复制小程序名并打开${miniHost.label.removeSuffix("小程序")}"
-            isChat -> "自动复制课程名并打开${name}，粘贴搜索直达课程群"
+            isChat -> "自动复制「${fallbackSearchHint(task)}」并打开${name}，粘贴搜索直达"
             pkg.isNotBlank() && webPreset != null ->
                 "拉起${name} App（未安装自动打开${webPreset.label}）"
             pkg.isNotBlank() -> "拉起应用（${name}）"
@@ -176,8 +177,8 @@ object SourceJumpRouter {
         val effectiveUrl = task.sourceUrl.ifBlank { platform?.targetUrlOrScheme.orEmpty() }.trim()
         val miniHost = platform?.hostApp?.takeIf { it != MiniProgramHost.NONE } ?: task.sourceMiniProgramHost
         val targetPackage = task.sourcePackageName.ifBlank { platform?.effectiveHostPackage().orEmpty() }.trim()
-        val isChatApp = platform?.isChatApp == true || targetPackage.lowercase() in CHAT_PACKAGES
-        val searchHint = task.courseName.takeIf { it.isNotBlank() && it != "未分类课程" } ?: task.title
+        val isChatApp = ChatNameCleaner.isChatApp(targetPackage, platform?.isChatApp == true)
+        val searchHint = fallbackSearchHint(task)
 
         val result = jumpByTarget(
             context = context,
@@ -298,15 +299,15 @@ object SourceJumpRouter {
             }
         }
 
-        // Tier 3B: Chat App Course-Group Assist (copy course name + launch WeChat/QQ/DingTalk)
+        // Tier 3B: Copy the captured chat/contact name, or the best available search hint.
         if (isChatApp && packageName.isNotBlank()) {
             val launch = context.packageManager.getLaunchIntentForPackage(packageName)?.apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             if (launch != null && runCatching { context.startActivity(launch) }.isSuccess) {
                 val msg = if (courseHint.isNotBlank()) {
-                    copyToClipboard(context, "拾刻课程群", courseHint)
-                    "已复制「$courseHint」并打开${platformName}，粘贴搜索直达课程群"
+                    copyToClipboard(context, "拾刻群聊/联系人", courseHint)
+                    chatAssistMessage(courseHint, platformName)
                 } else {
                     "已为你打开 $platformName"
                 }

@@ -187,6 +187,13 @@ fun TaskDetailScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    if (currentTask.sourceChatName.isNotBlank()) {
+                        Text(
+                            text = "来源群聊/联系人：${currentTask.sourceChatName}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     val previewTask = currentTask.copy(sourceUrl = sourceUrl)
                     val webHomeworkUrl = SourceJumpRouter.resolveWebHomeworkUrl(previewTask, boundPlatform)
                     Row(
