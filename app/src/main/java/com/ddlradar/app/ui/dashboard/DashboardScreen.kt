@@ -2,6 +2,7 @@ package com.ddlradar.app.ui.dashboard
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -140,6 +141,8 @@ fun DashboardScreen(
     var searchQuery by remember { mutableStateOf("") }
     var groupByCourse by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
+    var showArchiveOverdueDialog by remember { mutableStateOf(false) }
+    var showClearCompletedDialog by remember { mutableStateOf(false) }
     var showGuideDialog by remember { mutableStateOf(false) }
     var dismissedGuideInSession by remember { mutableStateOf(false) }
     var boundaryNowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -506,6 +509,77 @@ fun DashboardScreen(
                 }
             }
 
+            if (selectedFilter == DashboardTabFilter.ACTIVE && summary.overdueCount > 0) {
+                item(key = "overdue_archive_bar") {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "有 ${summary.overdueCount} 项已逾期未处理",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            TextButton(
+                                onClick = { showArchiveOverdueDialog = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "一键归档为已完成",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (selectedFilter == DashboardTabFilter.COMPLETED && completedCount > 0) {
+                item(key = "completed_cleanup_bar") {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "已完成 $completedCount 项任务",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(
+                                onClick = { showClearCompletedDialog = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "清空已完成",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (displayedTasks.isEmpty()) {
                 item {
                     EmptyDashboardPlaceholder(
@@ -605,6 +679,58 @@ fun DashboardScreen(
                 scope.launch {
                     container.taskRepository.saveTask(newTask)
                     showAddDialog = false
+                }
+            }
+        )
+    }
+
+    if (showArchiveOverdueDialog) {
+        AlertDialog(
+            onDismissRequest = { showArchiveOverdueDialog = false },
+            title = { Text("一键归档已逾期任务？", fontWeight = FontWeight.Bold) },
+            text = { Text("将当前 ${summary.overdueCount} 项已逾期的待办任务批量标记为「已完成」并取消残留提醒。") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showArchiveOverdueDialog = false
+                        scope.launch {
+                            val count = container.taskRepository.completeOverdueTasks()
+                            Toast.makeText(context, "已归档 $count 项逾期任务", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
+                    Text("确认归档")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showArchiveOverdueDialog = false }) {
+                    Text("取消")
+                }
+            }
+        )
+    }
+
+    if (showClearCompletedDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearCompletedDialog = false },
+            title = { Text("清空全部已完成任务？", fontWeight = FontWeight.Bold) },
+            text = { Text("将永久删除 $completedCount 条已完成记录，无法撤销。") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearCompletedDialog = false
+                        scope.launch {
+                            val count = container.taskRepository.clearCompletedTasks()
+                            Toast.makeText(context, "已清空 $count 条已完成任务", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
+                    Text("确认清空")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearCompletedDialog = false }) {
+                    Text("取消")
                 }
             }
         )
@@ -1383,6 +1509,36 @@ private fun QuickAddTaskDialog(
                     Icon(Icons.Rounded.Schedule, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("截止：${CountdownFormatter.formatDeadlineFull(deadlineMillis)}")
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val endOfDay: (Long) -> Long = { plusDays ->
+                        ZonedDateTime.now(ZoneId.systemDefault())
+                            .plusDays(plusDays)
+                            .withHour(23).withMinute(59).withSecond(0).withNano(0)
+                            .toInstant().toEpochMilli()
+                    }
+                    AssistChip(
+                        onClick = { deadlineMillis = endOfDay(0) },
+                        label = { Text("今晚 23:59", style = MaterialTheme.typography.labelSmall) }
+                    )
+                    AssistChip(
+                        onClick = { deadlineMillis = endOfDay(1) },
+                        label = { Text("明晚 23:59", style = MaterialTheme.typography.labelSmall) }
+                    )
+                    AssistChip(
+                        onClick = { deadlineMillis = endOfDay(2) },
+                        label = { Text("后天 23:59", style = MaterialTheme.typography.labelSmall) }
+                    )
+                    AssistChip(
+                        onClick = { deadlineMillis = endOfDay(7) },
+                        label = { Text("下周今天", style = MaterialTheme.typography.labelSmall) }
+                    )
                 }
 
                 OutlinedTextField(

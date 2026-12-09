@@ -12,4 +12,6 @@
     <string name="channel_urgent_desc">临近截止的高优先级闹钟级与全屏提醒</string>
     <string name="channel_capture_name">新 DDL 自动捕获提示</string>
     <string name="channel_capture_desc">自动从课程通知中识别到新 DDL 时的静默汇总提示</string>
+    <string name="channel_digest_name">每日 DDL 早报</string>
+    <string name="channel_digest_desc">每天定时汇总今天 / 明天截止及已逾期的任务，无任务时不打扰</string>
 </resources>

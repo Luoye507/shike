@@ -26,6 +26,10 @@ class BootCompletedReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 app.container.reminderScheduler.rescheduleAllActiveAlarms()
+                runCatching {
+                    val settings = app.container.settingsRepository.getSettingsSnapshot()
+                    DailyDigestScheduler.apply(context, settings.dailyDigestEnabled, settings.dailyDigestHour)
+                }
                 WidgetRefresher.refreshAll(context)
             } finally {
                 pendingResult.finish()

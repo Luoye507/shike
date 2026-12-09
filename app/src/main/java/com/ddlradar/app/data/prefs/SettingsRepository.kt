@@ -60,7 +60,9 @@ data class AppSettings(
     val updateConfig: UpdateConfig = UpdateConfig(),
     val chatWhitelistKeywords: String = DEFAULT_CHAT_WHITELIST,
     val hasCompletedNotificationGuide: Boolean = false,
-    val tapCardDirectJump: Boolean = true
+    val tapCardDirectJump: Boolean = true,
+    val dailyDigestEnabled: Boolean = true,
+    val dailyDigestHour: Int = DEFAULT_DIGEST_HOUR
 ) {
     fun chatWhitelistList(): List<String> =
         sanitizeChatWhitelist(chatWhitelistKeywords)
@@ -69,6 +71,7 @@ data class AppSettings(
             .filter { it.isNotEmpty() }
 
     companion object {
+        const val DEFAULT_DIGEST_HOUR = 8
         const val DEFAULT_CHAT_WHITELIST = "课程,班群,作业,通知,教务,实验,小组,汇报,答辩,考试"
 
         private val MOJIBAKE_MARKERS = listOf(
@@ -121,6 +124,8 @@ class SettingsRepository(private val context: Context) {
         private val KEY_UPDATE_AUTO_CHECK = booleanPreferencesKey("update_auto_check_on_start")
         private val KEY_UPDATE_IGNORED_VERSION = intPreferencesKey("update_ignored_version_code")
         private val KEY_TAP_CARD_DIRECT_JUMP = booleanPreferencesKey("tap_card_direct_jump")
+        private val KEY_DAILY_DIGEST_ENABLED = booleanPreferencesKey("daily_digest_enabled")
+        private val KEY_DAILY_DIGEST_HOUR = intPreferencesKey("daily_digest_hour")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -154,7 +159,9 @@ class SettingsRepository(private val context: Context) {
             ),
             chatWhitelistKeywords = AppSettings.sanitizeChatWhitelist(prefs[KEY_CHAT_WHITELIST]),
             hasCompletedNotificationGuide = prefs[KEY_NOTIFICATION_GUIDE_DONE] ?: false,
-            tapCardDirectJump = prefs[KEY_TAP_CARD_DIRECT_JUMP] ?: true
+            tapCardDirectJump = prefs[KEY_TAP_CARD_DIRECT_JUMP] ?: true,
+            dailyDigestEnabled = prefs[KEY_DAILY_DIGEST_ENABLED] ?: true,
+            dailyDigestHour = (prefs[KEY_DAILY_DIGEST_HOUR] ?: AppSettings.DEFAULT_DIGEST_HOUR).coerceIn(0, 23)
         )
     }
 
@@ -211,6 +218,13 @@ class SettingsRepository(private val context: Context) {
     suspend fun setTapCardDirectJump(enabled: Boolean) {
         context.settingsDataStore.edit { prefs ->
             prefs[KEY_TAP_CARD_DIRECT_JUMP] = enabled
+        }
+    }
+
+    suspend fun saveDailyDigest(enabled: Boolean, hour: Int) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[KEY_DAILY_DIGEST_ENABLED] = enabled
+            prefs[KEY_DAILY_DIGEST_HOUR] = hour.coerceIn(0, 23)
         }
     }
 }

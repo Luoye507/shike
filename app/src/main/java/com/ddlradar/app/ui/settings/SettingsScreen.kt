@@ -6,6 +6,7 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -68,6 +70,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ddlradar.app.BuildConfig
 import com.ddlradar.app.data.backup.BackupManager
+import com.ddlradar.app.data.model.LogDecision
 import com.ddlradar.app.data.model.PlatformType
 import com.ddlradar.app.data.prefs.AppSettings
 import com.ddlradar.app.data.prefs.ReminderSettings
@@ -75,6 +78,9 @@ import com.ddlradar.app.data.prefs.SettingsRepository
 import com.ddlradar.app.data.prefs.UpdateConfig
 import com.ddlradar.app.data.prefs.UpdateSourceMode
 import com.ddlradar.app.di.AppContainer
+import com.ddlradar.app.parser.ExtractionOutcome
+import com.ddlradar.app.parser.IncomingMessage
+import com.ddlradar.app.reminder.DailyDigestScheduler
 import com.ddlradar.app.reminder.NotificationHelper
 import com.ddlradar.app.reminder.PermissionHelper
 import com.ddlradar.app.ui.common.AppUpdateDialog
@@ -213,7 +219,20 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("设置与防漏自检", fontWeight = FontWeight.Bold) }
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surface
+                ),
+                title = {
+                    Column {
+                        Text("设置与防漏自检", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "权限状态、提醒策略、本地备份与在线更新",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             )
         }
     ) { innerPadding ->
@@ -275,6 +294,55 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("查看「开启常用平台系统通知」完整指引（学习通/雨课堂/微信/QQ 等）")
+                }
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            val now = System.currentTimeMillis()
+                            val sampleMessage = IncomingMessage(
+                                packageName = "com.chaoxing.mobile",
+                                appLabel = "学习通",
+                                title = "学习通作业提醒",
+                                content = "【数据结构】第4次实验报告请在明晚23:59前提交至学习通，需上传PDF格式并按学号命名。",
+                                postedAtMillis = now,
+                                isManualInput = false
+                            )
+                            val outcome = container.extractionPipeline.extract(
+                                message = sampleMessage,
+                                platforms = container.platformRepository.getAll(),
+                                settings = container.settingsRepository.getSettingsSnapshot()
+                            )
+                            when (outcome) {
+                                is ExtractionOutcome.Success -> {
+                                    val candidate = outcome.candidates.first()
+                                    val (taskId, decision) = container.taskRepository.upsertCapturedTask(
+                                        candidate.task,
+                                        candidate.isExtensionUpdate
+                                    )
+                                    val persisted = container.taskRepository.getTaskById(taskId)
+                                    if (persisted != null && settings.reminderSettings.notifyOnAutoCapture) {
+                                        container.notificationHelper.showAutoCapturedNotification(
+                                            persisted,
+                                            decision == LogDecision.UPDATED
+                                        )
+                                    }
+                                    val msg = if (decision == LogDecision.DUPLICATE) {
+                                        "模拟测试完成：看板已存在相同测试作业（已自动防抖去重）"
+                                    } else {
+                                        "模拟捕获成功！已入库「${candidate.task.courseName} · ${candidate.task.title}」，可回看板查看"
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                                is ExtractionOutcome.RejectedByNoise -> Toast.makeText(context, "模拟消息被拦截：${outcome.reason}", Toast.LENGTH_SHORT).show()
+                                is ExtractionOutcome.Failed -> Toast.makeText(context, "模拟解析失败：${outcome.reason}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("模拟捕获一条作业通知（一键验证全链路）")
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -461,6 +529,74 @@ fun SettingsScreen(
                             },
                             label = { Text("≤ ${CountdownFormatter.formatOffsetLabel(threshold).removePrefix("提前 ")}") }
                         )
+                    }
+                }
+
+                HorizontalDivider()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("每日 DDL 早报推送", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "每天定时汇总今天 / 明天截止与近期逾期任务，无任务时静默不打扰",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.dailyDigestEnabled,
+                        onCheckedChange = { enabled ->
+                            scope.launch {
+                                container.settingsRepository.saveDailyDigest(enabled, settings.dailyDigestHour)
+                                DailyDigestScheduler.apply(context, enabled, settings.dailyDigestHour)
+                                Toast.makeText(
+                                    context,
+                                    if (enabled) "已开启每日 ${settings.dailyDigestHour}:00 DDL 早报" else "已关闭每日 DDL 早报",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    )
+                }
+
+                if (settings.dailyDigestEnabled) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(7, 8, 9, 12, 20).forEach { hour ->
+                            FilterChip(
+                                selected = settings.dailyDigestHour == hour,
+                                onClick = {
+                                    scope.launch {
+                                        container.settingsRepository.saveDailyDigest(true, hour)
+                                        DailyDigestScheduler.apply(context, true, hour)
+                                        Toast.makeText(context, "早报时间已设为每日 ${hour}:00", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                label = { Text("${hour}:00") }
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                val posted = DailyDigestScheduler.postNow(context, force = true)
+                                Toast.makeText(
+                                    context,
+                                    if (posted) "已发送今日早报通知，请下拉通知栏查看" else "今明两天暂无待办或近期逾期任务，早报将自动保持静默",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Rounded.Alarm, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("立即预览今日早报通知")
                     }
                 }
 
@@ -718,8 +854,8 @@ fun SettingsScreen(
                     Text(
                         text = """
                             1. 电脑局域网免数据线更新：每次打包都会在 outputs/apk/debug/ 自动生成 update.json 与 APK；在电脑运行 scripts/serve-ota.ps1，把输出的 http://电脑IP:8765/update.json 填入上方即可一键 Wi-Fi 更新。
-                            2. 云端静态托管（Gitee/Cloudflare Pages/OSS）：把 update.json 和对应 APK 放在同一目录，apkUrl 支持直接写相对文件名（如 "拾刻-v1.4.0.apk"）。
-                            3. GitHub Releases：只需新建 Release 并上传 .apk 附件（Tag 如 v1.4.0），即可自动识别更新。
+                            2. 云端静态托管（Gitee/Cloudflare Pages/OSS）：把 update.json 和对应 APK 放在同一目录，apkUrl 支持直接写相对文件名（如 "shike-v1.6.0.apk"）。
+                            3. GitHub Releases：只需新建 Release 并上传 .apk 附件（Tag 如 v1.6.0），即可自动识别更新。
                         """.trimIndent(),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -766,7 +902,8 @@ private fun SettingsSectionCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
     ) {
         Column(
             modifier = Modifier.padding(16.dp),

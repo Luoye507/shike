@@ -110,4 +110,53 @@ class ChineseDateTimeParserTest {
         val result = ChineseDateTimeParser.parse("大家记得带实验指导书去机房", refMillis, zone)
         assertNull(result)
     }
+
+    @Test
+    fun treatsEveningTwelveAndZeroAsMidnightNotNoon() {
+        val tonight12 = ChineseDateTimeParser.parse("今晚12点前提交实验报告", refMillis, zone)
+        assertEquals(LocalDateTime.of(2026, 12, 7, 0, 0), toLocal(tonight12!!.epochMillis))
+
+        val evening12 = ChineseDateTimeParser.parse("晚上12点前交问卷", refMillis, zone)
+        assertEquals(LocalDateTime.of(2026, 12, 7, 0, 0), toLocal(evening12!!.epochMillis))
+
+        val tomorrowZero = ChineseDateTimeParser.parse("明晚零点截止", refMillis, zone)
+        assertEquals(LocalDateTime.of(2026, 12, 8, 0, 0), toLocal(tomorrowZero!!.epochMillis))
+
+        val colon = ChineseDateTimeParser.parse("截止时间：12月10日晚上12:00", refMillis, zone)
+        assertEquals(LocalDateTime.of(2026, 12, 11, 0, 0), toLocal(colon!!.epochMillis))
+
+        val noon = ChineseDateTimeParser.parse("明天中午12点前签到", refMillis, zone)
+        assertEquals(LocalDateTime.of(2026, 12, 7, 12, 0), toLocal(noon!!.epochMillis))
+    }
+
+    @Test
+    fun parsesRelativeDayAndHourSpans() {
+        val days = ChineseDateTimeParser.parse("请3天内完成课程问卷", refMillis, zone)
+        assertEquals(LocalDateTime.of(2026, 12, 9, 23, 59), toLocal(days!!.epochMillis))
+
+        val week = ChineseDateTimeParser.parse("一周内提交读书报告", refMillis, zone)
+        assertEquals(LocalDateTime.of(2026, 12, 13, 23, 59), toLocal(week!!.epochMillis))
+
+        val twoWeeks = ChineseDateTimeParser.parse("两个星期后交课程设计", refMillis, zone)
+        assertEquals(LocalDateTime.of(2026, 12, 20, 23, 59), toLocal(twoWeeks!!.epochMillis))
+
+        val hours = ChineseDateTimeParser.parse("2小时内完成学习通签到", refMillis, zone)
+        assertEquals(LocalDateTime.of(2026, 12, 6, 16, 0), toLocal(hours!!.epochMillis))
+        assertTrue(hours.isExactTime)
+
+        val halfHour = ChineseDateTimeParser.parse("半小时内提交随堂测验", refMillis, zone)
+        assertEquals(LocalDateTime.of(2026, 12, 6, 14, 30), toLocal(halfHour!!.epochMillis))
+    }
+
+    @Test
+    fun parsesNextMonthDayAndWeekend() {
+        val nextMonth = ChineseDateTimeParser.parse("下个月5号前交期末论文", refMillis, zone)
+        assertEquals(LocalDateTime.of(2027, 1, 5, 23, 59), toLocal(nextMonth!!.epochMillis))
+
+        val weekend = ChineseDateTimeParser.parse("本周末前提交小组分工", refMillis, zone)
+        assertEquals(LocalDateTime.of(2026, 12, 6, 23, 59), toLocal(weekend!!.epochMillis))
+
+        val nextWeekend = ChineseDateTimeParser.parse("下周末晚上8点前交PPT", refMillis, zone)
+        assertEquals(LocalDateTime.of(2026, 12, 13, 20, 0), toLocal(nextWeekend!!.epochMillis))
+    }
 }

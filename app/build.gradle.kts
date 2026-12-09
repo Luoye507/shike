@@ -20,8 +20,8 @@ android {
         applicationId = "com.ddlradar.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.5.2"
+        versionCode = 12
+        versionName = "1.7.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -143,7 +143,7 @@ tasks.matching { it.name == "packageDebug" }.configureEach {
                   "sha256": "$sha256",
                   "forceUpdate": false,
                   "publishedAt": "$publishedAt",
-                  "changelog": "1. 修复设置页课程群白名单关键词及更新源标签乱码问题，并自动修复旧版本已保存的乱码白名单、新增一键恢复默认\n2. 重构看板顶部视觉布局：统一品牌渐变总览卡（待办/紧急/已完成统计 + 最近截止倒计时 + 一键直达）、分区式快捷直达收纳条与单行整合筛选栏\n3. 修复任务卡片标题缺失、截止时钟图标显示异常及卡片点击直达作业页开关未生效问题"
+                  "changelog": "1. 新增「每日 DDL 早报」定时通知（支持自定义 7:00/8:00/9:00/12:00/20:00 推送与一键预览，今明无任务时静默不打扰）\n2. 升级中文时间解析引擎：修复「今晚12点 / 晚上12点 / 明晚零点」误判为中午的边界 Bug，新增「3天内 / 一周内 / 2小时内 / 半小时内 / 下个月5号 / 本周末 / 下周末」相对时间识别\n3. 全应用 6 大页面体验与防误操作升级：详情页新增来源群名编辑、快捷截止时间、深色模式高对比适配、删除与未保存修改防误退确认；本地识别支持示例一键体验与逐条编辑/移除；看板补齐已逾期一键归档与清空已完成；收件箱支持批量确认与日志分类筛选；设置页恢复模拟通知全链路测试"
                 }
             """.trimIndent()
             File(debugDir, "update.json").writeText(updateJson, Charsets.UTF_8)

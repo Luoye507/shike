@@ -38,8 +38,22 @@ object ChineseDateTimeParser {
     )
 
     private val CLOCK_CHINESE_REGEX = Regex(
-        """(?<!\d)(凌晨|早上|早|上午|中午|下午|傍晚|晚上|晚|今晚|明晚)?\s*(\d{1,2}|[一二三四五六七八九十两]{1,3})\s*(?:点|时(?!间))(半|整|一刻|三刻|(\d{1,2})\s*分?)?"""
+        """(?<!\d)(凌晨|早上|早|上午|中午|下午|傍晚|晚上|晚|今晚|明晚)?\s*(\d{1,2}|[一二三四五六七八九十两零]{1,3})\s*(?:点|时(?!间))(半|整|一刻|三刻|(\d{1,2})\s*分?)?"""
     )
+
+    private val DAY_SPAN_REGEX = Regex(
+        """(?<!\d)(\d{1,2}|[一二三四五六七八九十两]{1,3})\s*(天|周|个星期|个礼拜)(?:之内|以内|内|后|之后|以后)"""
+    )
+
+    private val HOUR_SPAN_REGEX = Regex(
+        """(?<!\d)(\d{1,2}|[一二三四五六七八九十两半]{1,3})\s*个?\s*小时(?:之内|以内|内|后|之后|以后)"""
+    )
+
+    private val NEXT_MONTH_DAY_REGEX = Regex(
+        """下个?月(?:的)?\s*(\d{1,2})\s*[号日]"""
+    )
+
+    private val EVENING_PERIODS = setOf("下午", "傍晚", "晚上", "晚", "今晚", "明晚")
 
     fun parse(
         text: String,
@@ -169,7 +183,38 @@ object ChineseDateTimeParser {
             }
         }
 
-        // 5. Day-only (本月15日 / 15号)
+        // 5. Relative span (3天内 / 一周后 / 两个星期内)
+        if (resolvedDate == null) {
+            DAY_SPAN_REGEX.find(segment)?.let { m ->
+                val n = parseChineseOrArabicInt(m.groupValues[1])
+                if (n != null && n in 1..60) {
+                    val days = if (m.groupValues[2] == "天") n.toLong() else n * 7L
+                    resolvedDate = refDate.plusDays(days)
+                    dateMatchedText = m.value
+                    dateEnd = m.range.last + 1
+                    dateConfidence = 0.82f
+                }
+            }
+        }
+
+        // 6. Next month day (下个月5号 / 下月15日)
+        if (resolvedDate == null) {
+            NEXT_MONTH_DAY_REGEX.find(segment)?.let { m ->
+                val d = m.groupValues[1].toIntOrNull()
+                if (d != null && d in 1..31) {
+                    val nextMonth = refDate.plusMonths(1)
+                    val candidate = runCatching { LocalDate.of(nextMonth.year, nextMonth.month, d) }.getOrNull()
+                    if (candidate != null) {
+                        resolvedDate = candidate
+                        dateMatchedText = m.value
+                        dateEnd = m.range.last + 1
+                        dateConfidence = 0.86f
+                    }
+                }
+            }
+        }
+
+        // 7. Day-only (本月15日 / 15号)
         if (resolvedDate == null) {
             DAY_ONLY_REGEX.find(segment)?.let { m ->
                 val d = m.groupValues[1].toIntOrNull()
@@ -197,6 +242,16 @@ object ChineseDateTimeParser {
             dateEnd = segment.indexOf("月底") + 2
         }
 
+        if (resolvedDate == null && segment.contains("周末")) {
+            val idx = segment.indexOf("周末")
+            val isNextWeek = idx > 0 && segment[idx - 1] == '下'
+            val mondayOfThisWeek = refDate.minusDays((refDate.dayOfWeek.value - 1).toLong())
+            resolvedDate = mondayOfThisWeek.plusDays(if (isNextWeek) 13L else 6L)
+            dateMatchedText = if (isNextWeek) "下周末" else "周末"
+            dateConfidence = 0.80f
+            dateEnd = idx + 2
+        }
+
         // Never attach an earlier publication clock to the selected date.
         val timeSegment = segment.substring(dateEnd).substringBefore('，').substringBefore(',')
         val parsedTime = parseClockTime(timeSegment, impliedPeriod)
@@ -204,13 +259,17 @@ object ChineseDateTimeParser {
                 CLOCK_CHINESE_REGEX.containsMatchIn(timeSegment))) return null
 
         if (resolvedDate == null && parsedTime == null) {
-            return null
+            return parseHourSpan(segment, refZdt)
         }
 
         val finalDate = resolvedDate ?: run {
             val t = parsedTime!!.time
-            val todayCandidate = ZonedDateTime.of(refDate, t, zoneId)
-            if (todayCandidate.isAfter(refZdt)) refDate else refDate.plusDays(1)
+            if (parsedTime.nextDay) {
+                refDate
+            } else {
+                val todayCandidate = ZonedDateTime.of(refDate, t, zoneId)
+                if (todayCandidate.isAfter(refZdt)) refDate else refDate.plusDays(1)
+            }
         }
 
         val (finalTime, timeText, isExact) = when {
@@ -246,6 +305,30 @@ object ChineseDateTimeParser {
 
     private data class ClockTime(val time: LocalTime, val text: String, val nextDay: Boolean = false)
 
+    private fun parseHourSpan(segment: String, refZdt: ZonedDateTime): ParsedDateTime? {
+        val m = HOUR_SPAN_REGEX.find(segment) ?: return null
+        val token = m.groupValues[1]
+        val minutes = when (token) {
+            "半" -> 30L
+            else -> (parseChineseOrArabicInt(token) ?: return null).toLong() * 60L
+        }
+        if (minutes <= 0L || minutes > 72L * 60L) return null
+        return ParsedDateTime(
+            epochMillis = refZdt.plusMinutes(minutes).toInstant().toEpochMilli(),
+            matchedText = m.value,
+            isExactTime = true,
+            confidence = 0.78f
+        )
+    }
+
+    /** 晚上12点 / 今晚零点 / 晚上12:30 等表达在中文语境下均指当天午夜（次日 0 点前后）。 */
+    private fun eveningMidnightOrNull(rawHour: Int, minute: Int, period: String, text: String): ClockTime? {
+        if (period !in EVENING_PERIODS) return null
+        if (rawHour != 12 && rawHour != 0) return null
+        if (minute !in 0..59) return null
+        return ClockTime(LocalTime.of(0, minute), text, nextDay = true)
+    }
+
     private fun parseClockTime(
         segment: String,
         impliedPeriod: String?
@@ -257,6 +340,7 @@ object ChineseDateTimeParser {
             if (rawHour == 24 && minute == 0 && period.isBlank()) {
                 return ClockTime(LocalTime.MIDNIGHT, m.value.trim(), nextDay = true)
             }
+            eveningMidnightOrNull(rawHour, minute, period, m.value.trim())?.let { return it }
             val hour = adjustHourForPeriod(rawHour, period)
             if (hour in 0..23 && minute in 0..59) {
                 return ClockTime(LocalTime.of(hour, minute), m.value.trim())
@@ -278,6 +362,7 @@ object ChineseDateTimeParser {
             if (rawHour == 24 && minute == 0 && period.isBlank()) {
                 return ClockTime(LocalTime.MIDNIGHT, m.value.trim(), nextDay = true)
             }
+            eveningMidnightOrNull(rawHour, minute, period, m.value.trim())?.let { return it }
             if (hour in 0..23 && minute in 0..59) {
                 return ClockTime(LocalTime.of(hour, minute), m.value.trim())
             }

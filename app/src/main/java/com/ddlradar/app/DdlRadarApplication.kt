@@ -2,6 +2,7 @@ package com.ddlradar.app
 
 import android.app.Application
 import com.ddlradar.app.di.AppContainer
+import com.ddlradar.app.reminder.DailyDigestScheduler
 import com.ddlradar.app.widget.WidgetRefresher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,14 @@ class DdlRadarApplication : Application() {
             container.settingsRepository.clearLegacyAiSettings()
             container.platformRepository.ensureSeeded()
             container.reminderScheduler.rescheduleAllActiveAlarms()
+            runCatching {
+                val settings = container.settingsRepository.getSettingsSnapshot()
+                DailyDigestScheduler.apply(
+                    this@DdlRadarApplication,
+                    settings.dailyDigestEnabled,
+                    settings.dailyDigestHour
+                )
+            }
         }
     }
 }

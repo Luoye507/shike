@@ -32,6 +32,8 @@ class NotificationHelper(private val context: Context) {
         const val CHANNEL_STANDARD = "ddl_standard_reminders"
         const val CHANNEL_URGENT = "ddl_urgent_alarms"
         const val CHANNEL_CAPTURE = "ddl_auto_capture"
+        const val CHANNEL_DIGEST = "ddl_daily_digest"
+        private const val DIGEST_NOTIFICATION_ID = 95001
 
         const val EXTRA_TASK_ID = "extra_task_id"
         const val EXTRA_ALARM_ID = "extra_alarm_id"
@@ -81,7 +83,47 @@ class NotificationHelper(private val context: Context) {
             description = context.getString(R.string.channel_capture_desc)
         }
 
-        manager.createNotificationChannels(listOf(standard, urgent, capture))
+        val digest = NotificationChannel(
+            CHANNEL_DIGEST,
+            context.getString(R.string.channel_digest_name),
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = context.getString(R.string.channel_digest_desc)
+        }
+
+        manager.createNotificationChannels(listOf(standard, urgent, capture, digest))
+    }
+
+    fun showDailyDigest(digest: DailyDigest) {
+        if (!PermissionHelper.isPostNotificationsGranted(context)) return
+        ensureChannelsCreated()
+
+        val openApp = PendingIntent.getActivity(
+            context,
+            DIGEST_NOTIFICATION_ID,
+            Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val inbox = NotificationCompat.InboxStyle()
+            .setBigContentTitle("拾刻早报 · ${digest.title}")
+            .setSummaryText(digest.summary)
+        digest.lines.forEach { inbox.addLine(it) }
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_DIGEST)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("拾刻早报 · ${digest.title}")
+            .setContentText(digest.summary)
+            .setStyle(inbox)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .setContentIntent(openApp)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(DIGEST_NOTIFICATION_ID, notification)
+        }
     }
 
     fun showStandardReminder(task: DdlTaskEntity, remainingText: String) {
