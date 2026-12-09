@@ -37,12 +37,6 @@ enum class ParseSource(val label: String) {
     MANUAL("手动录入")
 }
 
-enum class ParseRoutingMode(val label: String, val description: String) {
-    SMART_ECO("智能省流", "常规结构化通知本地秒提，杂乱群消息再调 AI 兜底"),
-    AI_FIRST("AI 精准优先", "通过噪声过滤后直接交由自定义 AI 深度结构化提取"),
-    OFFLINE_ONLY("纯离线规则", "仅使用本地规则与相对时间引擎，不消耗 API 额度")
-}
-
 enum class LogDecision(val label: String) {
     CREATED("已入库"),
     UPDATED("已更新"),

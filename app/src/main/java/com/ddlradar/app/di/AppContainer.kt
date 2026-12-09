@@ -7,9 +7,7 @@ import com.ddlradar.app.data.prefs.SettingsRepository
 import com.ddlradar.app.data.repository.PlatformRepository
 import com.ddlradar.app.data.repository.TaskRepository
 import com.ddlradar.app.data.repository.TaskSideEffects
-import com.ddlradar.app.parser.AiParserClient
 import com.ddlradar.app.parser.HybridExtractionPipeline
-import com.ddlradar.app.parser.OpenAiCompatibleClient
 import com.ddlradar.app.reminder.NotificationHelper
 import com.ddlradar.app.reminder.ReminderScheduler
 import com.ddlradar.app.update.AppUpdateManager
@@ -26,8 +24,7 @@ class AppContainer(private val appContext: Context) {
         logDao = database.rawNotificationLogDao()
     )
 
-    val aiParserClient: AiParserClient = OpenAiCompatibleClient()
-    val extractionPipeline: HybridExtractionPipeline = HybridExtractionPipeline(aiParserClient)
+    val extractionPipeline: HybridExtractionPipeline = HybridExtractionPipeline()
     val appUpdateManager: AppUpdateManager = AppUpdateManager()
 
     val notificationHelper: NotificationHelper = NotificationHelper(appContext)

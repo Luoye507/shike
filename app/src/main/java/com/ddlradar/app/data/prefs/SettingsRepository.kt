@@ -8,32 +8,11 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.ddlradar.app.data.model.ParseRoutingMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "ddl_radar_settings")
-
-data class AiProviderPreset(
-    val id: String,
-    val displayName: String,
-    val baseUrl: String,
-    val defaultModel: String,
-    val supportsJsonFormat: Boolean = true
-)
-
-data class AiConfig(
-    val presetId: String = "deepseek",
-    val baseUrl: String = "https://api.deepseek.com/v1",
-    val apiKey: String = "",
-    val modelName: String = "deepseek-chat",
-    val routingMode: ParseRoutingMode = ParseRoutingMode.SMART_ECO,
-    val useJsonResponseFormat: Boolean = true
-) {
-    val isConfigured: Boolean
-        get() = baseUrl.isNotBlank() && apiKey.isNotBlank() && modelName.isNotBlank()
-}
 
 data class ReminderSettings(
     val defaultOffsetsMinutes: List<Int> = listOf(1440, 360, 120, 30),
@@ -43,7 +22,7 @@ data class ReminderSettings(
 )
 
 enum class UpdateSourceMode(val label: String) {
-    CUSTOM_JSON("自定义 JSON / 局域网"),
+    CUSTOM_JSON("鑷畾锟?JSON / 灞€鍩熺綉"),
     GITHUB_RELEASE("GitHub Releases")
 }
 
@@ -77,16 +56,15 @@ data class UpdateConfig(
 }
 
 data class AppSettings(
-    val aiConfig: AiConfig = AiConfig(),
     val reminderSettings: ReminderSettings = ReminderSettings(),
     val updateConfig: UpdateConfig = UpdateConfig(),
-    val chatWhitelistKeywords: String = "课程,班群,作业,通知,教务,实验,小组,汇报,答辩,考试",
+    val chatWhitelistKeywords: String = "璇剧▼,鐝兢,浣滀笟,閫氱煡,鏁欏姟,瀹為獙,灏忕粍,姹囨姤,绛旇京,鑰冭瘯",
     val hasCompletedNotificationGuide: Boolean = false,
     val tapCardDirectJump: Boolean = true
 ) {
     fun chatWhitelistList(): List<String> =
         chatWhitelistKeywords
-            .split(',', '，', ';', '；', '\n', '、')
+            .split(',', ';', '\n')
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 }
@@ -94,51 +72,14 @@ data class AppSettings(
 class SettingsRepository(private val context: Context) {
 
     companion object {
-        val AI_PRESETS = listOf(
-            AiProviderPreset(
-                id = "deepseek",
-                displayName = "DeepSeek",
-                baseUrl = "https://api.deepseek.com/v1",
-                defaultModel = "deepseek-chat"
-            ),
-            AiProviderPreset(
-                id = "qwen",
-                displayName = "通义千问 (DashScope)",
-                baseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1",
-                defaultModel = "qwen-plus"
-            ),
-            AiProviderPreset(
-                id = "glm",
-                displayName = "智谱 GLM",
-                baseUrl = "https://open.bigmodel.cn/api/paas/v4",
-                defaultModel = "glm-4-flash"
-            ),
-            AiProviderPreset(
-                id = "openai",
-                displayName = "OpenAI",
-                baseUrl = "https://api.openai.com/v1",
-                defaultModel = "gpt-4o-mini"
-            ),
-            AiProviderPreset(
-                id = "gemini",
-                displayName = "Google Gemini (OpenAI 兼容)",
-                baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
-                defaultModel = "gemini-2.5-flash"
-            ),
-            AiProviderPreset(
-                id = "custom",
-                displayName = "自定义 OpenAI 兼容端点",
-                baseUrl = "",
-                defaultModel = ""
-            )
-        )
-
         private val KEY_AI_PRESET = stringPreferencesKey("ai_preset_id")
         private val KEY_AI_BASE_URL = stringPreferencesKey("ai_base_url")
         private val KEY_AI_API_KEY_ENC = stringPreferencesKey("ai_api_key_enc")
         private val KEY_AI_MODEL = stringPreferencesKey("ai_model_name")
         private val KEY_AI_ROUTING_MODE = stringPreferencesKey("ai_routing_mode")
         private val KEY_AI_JSON_FORMAT = booleanPreferencesKey("ai_json_response_format")
+        private val LEGACY_AI_KEYS = setOf(KEY_AI_PRESET, KEY_AI_BASE_URL, KEY_AI_API_KEY_ENC, KEY_AI_MODEL, KEY_AI_ROUTING_MODE, KEY_AI_JSON_FORMAT)
+
 
         private val KEY_REMINDER_OFFSETS = stringPreferencesKey("reminder_offsets_minutes")
         private val KEY_STRONG_THRESHOLD = intPreferencesKey("strong_threshold_minutes")
@@ -157,10 +98,6 @@ class SettingsRepository(private val context: Context) {
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
-        val mode = prefs[KEY_AI_ROUTING_MODE]?.let {
-            runCatching { ParseRoutingMode.valueOf(it) }.getOrNull()
-        } ?: ParseRoutingMode.SMART_ECO
-
         val offsets = prefs[KEY_REMINDER_OFFSETS]
             ?.split(',')
             ?.mapNotNull { it.trim().toIntOrNull() }
@@ -175,14 +112,6 @@ class SettingsRepository(private val context: Context) {
         } ?: UpdateSourceMode.GITHUB_RELEASE
 
         AppSettings(
-            aiConfig = AiConfig(
-                presetId = prefs[KEY_AI_PRESET] ?: "deepseek",
-                baseUrl = prefs[KEY_AI_BASE_URL] ?: "https://api.deepseek.com/v1",
-                apiKey = CryptoKeystore.decrypt(prefs[KEY_AI_API_KEY_ENC] ?: ""),
-                modelName = prefs[KEY_AI_MODEL] ?: "deepseek-chat",
-                routingMode = mode,
-                useJsonResponseFormat = prefs[KEY_AI_JSON_FORMAT] ?: true
-            ),
             reminderSettings = ReminderSettings(
                 defaultOffsetsMinutes = offsets,
                 strongReminderThresholdMinutes = prefs[KEY_STRONG_THRESHOLD] ?: 120,
@@ -198,7 +127,7 @@ class SettingsRepository(private val context: Context) {
                 ignoredVersionCode = prefs[KEY_UPDATE_IGNORED_VERSION] ?: 0
             ),
             chatWhitelistKeywords = prefs[KEY_CHAT_WHITELIST]
-                ?: "课程,班群,作业,通知,教务,实验,小组,汇报,答辩,考试",
+                ?: "璇剧▼,鐝兢,浣滀笟,閫氱煡,鏁欏姟,瀹為獙,灏忕粍,姹囨姤,绛旇京,鑰冭瘯",
             hasCompletedNotificationGuide = prefs[KEY_NOTIFICATION_GUIDE_DONE] ?: false,
             tapCardDirectJump = prefs[KEY_TAP_CARD_DIRECT_JUMP] ?: true
         )
@@ -206,15 +135,9 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun getSettingsSnapshot(): AppSettings = settingsFlow.first()
 
-    suspend fun saveAiConfig(config: AiConfig) {
-        context.settingsDataStore.edit { prefs ->
-            prefs[KEY_AI_PRESET] = config.presetId
-            prefs[KEY_AI_BASE_URL] = config.baseUrl.trim()
-            prefs[KEY_AI_API_KEY_ENC] = CryptoKeystore.encrypt(config.apiKey.trim())
-            prefs[KEY_AI_MODEL] = config.modelName.trim()
-            prefs[KEY_AI_ROUTING_MODE] = config.routingMode.name
-            prefs[KEY_AI_JSON_FORMAT] = config.useJsonResponseFormat
-        }
+    suspend fun clearLegacyAiSettings() {
+        context.settingsDataStore.edit { prefs -> LEGACY_AI_KEYS.forEach { prefs.remove(it) } }
+        CryptoKeystore.clearLegacyKey()
     }
 
     suspend fun saveReminderSettings(settings: ReminderSettings) {

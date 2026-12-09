@@ -71,4 +71,13 @@ class PlatformMatcherTest {
         assertEquals("学习通", matched.platform?.name)
         assertEquals(PlatformType.NATIVE_APP, matched.platform?.type)
     }
+
+    @Test
+    fun matchesDomainAtSubdomainBoundaryWithoutMatchingHostLookalike() {
+        val subdomain = IncomingMessage(content = "提交链接 https://foo.pintia.cn/task/2")
+        assertEquals("PTA 程序设计", PlatformMatcher.match(subdomain, platforms).platform?.name)
+
+        val lookalike = IncomingMessage(content = "提交链接 https://notpintia.cn/task/2")
+        assertEquals(null, PlatformMatcher.match(lookalike, platforms).platform)
+    }
 }

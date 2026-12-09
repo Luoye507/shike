@@ -2,7 +2,7 @@ package com.ddlradar.app.ui.navigation
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Settings
@@ -122,7 +122,7 @@ fun DdlRadarApp(
     val tabs = listOf(
         BottomTab(Routes.DASHBOARD, "看板", Icons.Rounded.Dashboard),
         BottomTab(Routes.INBOX, "收件箱", Icons.Rounded.Inbox),
-        BottomTab(Routes.PARSE, "AI 识别", Icons.Rounded.AutoAwesome),
+        BottomTab(Routes.PARSE, "本地识别", Icons.Rounded.EditNote),
         BottomTab(Routes.SETTINGS, "设置", Icons.Rounded.Settings)
     )
 
@@ -211,12 +211,6 @@ fun DdlRadarApp(
                             launchSingleTop = true
                         }
                     },
-                    onNavigateToSettings = {
-                        navController.navigate(Routes.SETTINGS) {
-                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                            launchSingleTop = true
-                        }
-                    }
                 )
             }
 

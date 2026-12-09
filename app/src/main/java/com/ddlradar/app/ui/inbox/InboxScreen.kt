@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
@@ -51,8 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ddlradar.app.data.db.DdlTaskEntity
-import com.ddlradar.app.data.db.RawNotificationLogEntity
 import com.ddlradar.app.data.model.LogDecision
+import com.ddlradar.app.data.db.RawNotificationLogEntity
 import com.ddlradar.app.data.model.TaskStatus
 import com.ddlradar.app.di.AppContainer
 import com.ddlradar.app.parser.ExtractionOutcome
@@ -77,7 +76,6 @@ fun InboxScreen(
     }
 
     var selectedTab by remember { mutableIntStateOf(0) }
-    var reparsingLogId by remember { mutableStateOf<Long?>(null) }
 
     Scaffold(
         topBar = {
@@ -140,68 +138,36 @@ fun InboxScreen(
                         items(recentLogs, key = { it.id }) { log ->
                             NotificationLogCard(
                                 log = log,
-                                isReparsing = reparsingLogId == log.id,
                                 onOpenLinkedTask = { id -> onOpenTask(id) },
-                                onRecheckWithAi = {
+                                onCreateTask = {
                                     scope.launch {
-                                        reparsingLogId = log.id
-                                        val platforms = container.platformRepository.getAll()
-                                        val settings = container.settingsRepository.getSettingsSnapshot()
-                                        val msg = IncomingMessage(
-                                            packageName = log.packageName,
-                                            appLabel = log.appLabel,
-                                            title = log.title,
-                                            content = log.content,
-                                            postedAtMillis = log.postedAtMillis,
-                                            notificationKey = log.notificationKey,
-                                            isManualInput = true
-                                        )
                                         val outcome = container.extractionPipeline.extract(
-                                            message = msg,
-                                            platforms = platforms,
-                                            settings = settings,
-                                            forceAi = settings.aiConfig.isConfigured
+                                            message = IncomingMessage(
+                                                packageName = log.packageName,
+                                                appLabel = log.appLabel,
+                                                title = log.title,
+                                                content = log.content,
+                                                postedAtMillis = log.postedAtMillis,
+                                                notificationKey = log.notificationKey,
+                                                isManualInput = true
+                                            ),
+                                            platforms = container.platformRepository.getAll(),
+                                            settings = container.settingsRepository.getSettingsSnapshot()
                                         )
                                         when (outcome) {
                                             is ExtractionOutcome.Success -> {
-                                                var firstId: Long? = null
-                                                var lastDecision = LogDecision.CREATED
-                                                outcome.candidates.forEach { cand ->
-                                                    val (taskId, decision) = container.taskRepository.upsertCapturedTask(
-                                                        cand.task,
-                                                        cand.isExtensionUpdate
-                                                    )
-                                                    if (firstId == null) firstId = taskId
-                                                    lastDecision = decision
+                                                val saved = outcome.candidates.map { candidate ->
+                                                    container.taskRepository.upsertCapturedTask(candidate.task, candidate.isExtensionUpdate)
                                                 }
-                                                val note = if (outcome.candidates.size > 1) {
-                                                    "手动复检批量入库 ${outcome.candidates.size} 条 DDL"
-                                                } else {
-                                                    "手动复检入库：${outcome.candidate.summaryNote}"
-                                                }
+                                                val (taskId, decision) = saved.first()
                                                 container.taskRepository.updateRawLogDecision(
-                                                    log.id,
-                                                    lastDecision,
-                                                    note,
-                                                    firstId
+                                                    log.id, decision, "本地识别 ${saved.size} 条任务", taskId
                                                 )
-                                                Toast.makeText(
-                                                    context,
-                                                    if (outcome.candidates.size > 1) "已批量解析并加入 ${outcome.candidates.size} 条 DDL" else "已解析并加入看板",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
+                                                onOpenTask(taskId)
                                             }
-                                            is ExtractionOutcome.RejectedByAi -> {
-                                                Toast.makeText(context, "AI 判定非 DDL：${outcome.reason}", Toast.LENGTH_SHORT).show()
-                                            }
-                                            is ExtractionOutcome.RejectedByNoise -> {
-                                                Toast.makeText(context, outcome.reason, Toast.LENGTH_SHORT).show()
-                                            }
-                                            is ExtractionOutcome.Failed -> {
-                                                Toast.makeText(context, outcome.reason, Toast.LENGTH_LONG).show()
-                                            }
+                                            is ExtractionOutcome.RejectedByNoise -> Toast.makeText(context, outcome.reason, Toast.LENGTH_SHORT).show()
+                                            is ExtractionOutcome.Failed -> Toast.makeText(context, outcome.reason, Toast.LENGTH_SHORT).show()
                                         }
-                                        reparsingLogId = null
                                     }
                                 }
                             )
@@ -239,11 +205,6 @@ private fun ReviewTaskCard(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
-                Text(
-                    task.parseSource.label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
             Text(task.title, style = MaterialTheme.typography.titleMedium)
             Text(
@@ -280,15 +241,14 @@ private fun ReviewTaskCard(
 @Composable
 private fun NotificationLogCard(
     log: RawNotificationLogEntity,
-    isReparsing: Boolean,
     onOpenLinkedTask: (Long) -> Unit,
-    onRecheckWithAi: () -> Unit
+    onCreateTask: () -> Unit
 ) {
     val badgeColor = when (log.decision) {
         LogDecision.CREATED, LogDecision.UPDATED -> Color(0xFF059669)
         LogDecision.DUPLICATE -> Color(0xFF2563EB)
         LogDecision.REJECTED_NOISE, LogDecision.AI_REJECTED -> Color(0xFF64748B)
-        LogDecision.AI_ERROR -> Color(0xFFDC2626)
+        LogDecision.AI_ERROR -> Color(0xFF64748B)
     }
 
     Card(
@@ -315,7 +275,10 @@ private fun NotificationLogCard(
                     color = badgeColor.copy(alpha = 0.14f)
                 ) {
                     Text(
-                        text = log.decision.label,
+                        text = when (log.decision) {
+                            LogDecision.AI_REJECTED, LogDecision.AI_ERROR -> "待核对"
+                            else -> log.decision.label
+                        },
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         style = MaterialTheme.typography.labelSmall,
                         color = badgeColor,
@@ -343,16 +306,10 @@ private fun NotificationLogCard(
                 if (log.linkedTaskId != null) {
                     AssistChip(
                         onClick = { onOpenLinkedTask(log.linkedTaskId) },
-                        label = { Text("查看已生成 DDL") }
+                        label = { Text("查看任务") }
                     )
                 } else {
-                    AssistChip(
-                        onClick = { if (!isReparsing) onRecheckWithAi() },
-                        label = { Text(if (isReparsing) "解析中…" else "送 AI / 规则补解析") },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
-                    )
+                    AssistChip(onClick = onCreateTask, label = { Text("识别并转为任务") })
                 }
             }
         }

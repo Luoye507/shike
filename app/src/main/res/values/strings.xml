@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">拾刻</string>
-    <string name="notification_listener_label">拾刻 · 作业通知自动解析</string>
+    <string name="notification_listener_label">拾刻 · 本地识别作业通知</string>
     <string name="widget_list_label">拾刻 · DDL 看板</string>
     <string name="widget_list_description">在桌面集中查看最近 4 条课程作业与考试 DDL 倒计时</string>
     <string name="widget_compact_label">拾刻 · 最急倒计时</string>

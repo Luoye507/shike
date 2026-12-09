@@ -20,8 +20,8 @@ android {
         applicationId = "com.ddlradar.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.4.0"
+        versionCode = 8
+        versionName = "1.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -117,13 +117,11 @@ tasks.matching { it.name == "packageDebug" }.configureEach {
         val builtApk = File(debugDir, "app-debug.apk")
         val vCode = android.defaultConfig.versionCode ?: 1
         val vName = android.defaultConfig.versionName ?: "1.0.0"
-        val displayApkName = "拾刻-v$vName.apk"
-        val asciiApkName = "shike-v$vName.apk"
+        val versionCode = android.defaultConfig.versionCode ?: error("versionCode is required")
+        val displayApkName = "Shike-v$vName-c$versionCode-debug.apk"
         val versionedApk = File(debugDir, displayApkName)
-        val asciiApk = File(debugDir, asciiApkName)
         if (builtApk.exists()) {
             builtApk.copyTo(versionedApk, overwrite = true)
-            builtApk.copyTo(asciiApk, overwrite = true)
             val digest = MessageDigest.getInstance("SHA-256")
             versionedApk.inputStream().use { input ->
                 val buf = ByteArray(16 * 1024)
@@ -140,7 +138,7 @@ tasks.matching { it.name == "packageDebug" }.configureEach {
                 {
                   "versionCode": $vCode,
                   "versionName": "$vName",
-                  "apkUrl": "$asciiApkName",
+                  "apkUrl": "$displayApkName",
                   "fileSizeBytes": ${versionedApk.length()},
                   "sha256": "$sha256",
                   "forceUpdate": false,

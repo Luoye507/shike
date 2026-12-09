@@ -11,3 +11,5 @@
 .cxx
 *.jks
 *.keystore
+
+*.apk

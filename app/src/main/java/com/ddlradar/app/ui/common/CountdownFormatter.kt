@@ -22,6 +22,9 @@ enum class UrgencyLevel(
 
 object CountdownFormatter {
 
+    private const val MINUTE_MILLIS = 60_000L
+    private const val HOUR_MILLIS = 3_600_000L
+
     private val fullFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm (EEE)", Locale.CHINA)
         .withZone(ZoneId.systemDefault())
 
@@ -81,6 +84,26 @@ object CountdownFormatter {
             else -> "${"%02d".format(hours)}:${"%02d".format(mins)}:${"%02d".format(secs)}"
         }
         return if (diff < 0L) "已逾期 $core" else core
+    }
+
+    fun nextRefreshDelayMillis(deadlineAt: Long, nowMillis: Long): Long? {
+        val remaining = deadlineAt - nowMillis
+        if (remaining <= 0L) return null
+        return if (remaining <= HOUR_MILLIS) {
+            1_000L - nowMillis % 1_000L
+        } else {
+            MINUTE_MILLIS - nowMillis % MINUTE_MILLIS
+        }
+    }
+
+    fun formatLiveCountdown(deadlineAt: Long, nowMillis: Long): String {
+        val remaining = deadlineAt - nowMillis
+        if (remaining <= 0L) return "已逾期"
+        return if (remaining <= HOUR_MILLIS) {
+            formatDetailedCountdown(deadlineAt, nowMillis)
+        } else {
+            formatRemainingShort(deadlineAt, nowMillis)
+        }
     }
 
     fun formatDeadlineFull(millis: Long): String =

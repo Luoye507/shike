@@ -29,8 +29,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Upload
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -64,31 +62,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ddlradar.app.BuildConfig
 import com.ddlradar.app.data.backup.BackupManager
-import com.ddlradar.app.data.db.RawNotificationLogEntity
-import com.ddlradar.app.data.model.LogDecision
-import com.ddlradar.app.data.model.ParseRoutingMode
 import com.ddlradar.app.data.model.PlatformType
-import com.ddlradar.app.data.prefs.AiConfig
 import com.ddlradar.app.data.prefs.AppSettings
 import com.ddlradar.app.data.prefs.ReminderSettings
 import com.ddlradar.app.data.prefs.SettingsRepository
 import com.ddlradar.app.data.prefs.UpdateConfig
 import com.ddlradar.app.data.prefs.UpdateSourceMode
 import com.ddlradar.app.di.AppContainer
-import com.ddlradar.app.parser.ExtractionOutcome
-import com.ddlradar.app.parser.HashingUtils
-import com.ddlradar.app.parser.IncomingMessage
 import com.ddlradar.app.reminder.NotificationHelper
 import com.ddlradar.app.reminder.PermissionHelper
-import com.ddlradar.app.reminder.UrgentReminderActivity
 import com.ddlradar.app.ui.common.AppUpdateDialog
 import com.ddlradar.app.ui.common.CountdownFormatter
 import com.ddlradar.app.ui.common.NotificationOnboardingDialog
@@ -129,8 +117,6 @@ fun SettingsScreen(
     ) { permTick++ }
 
     var backupStatusText by remember { mutableStateOf<String?>(null) }
-    var simStatusText by remember { mutableStateOf<String?>(null) }
-    var isSimulating by remember { mutableStateOf(false) }
 
     // Editable OTA Update form state
     var updateFormInit by remember { mutableStateOf(false) }
@@ -213,32 +199,11 @@ fun SettingsScreen(
     val fullScreenGranted = remember(permTick) { PermissionHelper.canUseFullScreenIntent(context) }
     val batteryIgnored = remember(permTick) { PermissionHelper.isIgnoringBatteryOptimizations(context) }
 
-    // Editable AI form state
-    var formInit by remember { mutableStateOf(false) }
-    var presetId by remember { mutableStateOf(settings.aiConfig.presetId) }
-    var baseUrl by remember { mutableStateOf(settings.aiConfig.baseUrl) }
-    var apiKey by remember { mutableStateOf(settings.aiConfig.apiKey) }
-    var modelName by remember { mutableStateOf(settings.aiConfig.modelName) }
-    var routingMode by remember { mutableStateOf(settings.aiConfig.routingMode) }
-    var useJsonFormat by remember { mutableStateOf(settings.aiConfig.useJsonResponseFormat) }
-    var showApiKey by remember { mutableStateOf(false) }
-    var testingConnection by remember { mutableStateOf(false) }
-    var testResultText by remember { mutableStateOf<String?>(null) }
-
     var chatWhitelist by remember { mutableStateOf(settings.chatWhitelistKeywords) }
     var showGuideDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(settings) {
-        if (!formInit) {
-            presetId = settings.aiConfig.presetId
-            baseUrl = settings.aiConfig.baseUrl
-            apiKey = settings.aiConfig.apiKey
-            modelName = settings.aiConfig.modelName
-            routingMode = settings.aiConfig.routingMode
-            useJsonFormat = settings.aiConfig.useJsonResponseFormat
-            chatWhitelist = settings.chatWhitelistKeywords
-            formInit = true
-        }
+    LaunchedEffect(settings.chatWhitelistKeywords) {
+        chatWhitelist = settings.chatWhitelistKeywords
     }
 
     val appCount = platforms.count { it.type == PlatformType.NATIVE_APP && it.isEnabled }
@@ -261,7 +226,7 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // 1. Permission & Keep-alive self-check
-            SettingsSectionCard(title = "Android 防漏权限与保活自检") {
+            SettingsSectionCard(title = "通知自动捕获与平台白名单") {
                 PermissionRow(
                     title = "系统通知监听权（核心）",
                     desc = "用于自动读取学习通/雨课堂/微信/QQ 通知并保留一键跳转",
@@ -311,10 +276,7 @@ fun SettingsScreen(
                 ) {
                     Text("查看「开启常用平台系统通知」完整指引（学习通/雨课堂/微信/QQ 等）")
                 }
-            }
-
-            // 2. Custom Platforms & Chat Filter
-            SettingsSectionCard(title = "全平台接入（App / 网页 / 小程序）") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -354,159 +316,10 @@ fun SettingsScreen(
                     Text("保存白名单关键词")
                 }
             }
-
-            // 3. Custom AI API Configuration
-            SettingsSectionCard(title = "自定义 AI 解析引擎（OpenAI 兼容 API）") {
-                Text("快速填入主流厂商模板（只需填写你自己的 API Key）", style = MaterialTheme.typography.labelMedium)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    SettingsRepository.AI_PRESETS.forEach { preset ->
-                        FilterChip(
-                            selected = presetId == preset.id,
-                            onClick = {
-                                presetId = preset.id
-                                if (preset.baseUrl.isNotBlank()) baseUrl = preset.baseUrl
-                                if (preset.defaultModel.isNotBlank()) modelName = preset.defaultModel
-                                useJsonFormat = preset.supportsJsonFormat
-                            },
-                            label = { Text(preset.displayName) }
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = baseUrl,
-                    onValueChange = { baseUrl = it },
-                    label = { Text("API Base URL") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = apiKey,
-                    onValueChange = { apiKey = it },
-                    label = { Text("API Key（Android Keystore AES-256 加密存储）") },
-                    singleLine = true,
-                    visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { showApiKey = !showApiKey }) {
-                            Icon(
-                                if (showApiKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = "切换显示"
-                            )
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = modelName,
-                    onValueChange = { modelName = it },
-                    label = { Text("模型名称（如 deepseek-chat / qwen-plus / gemini-2.5-flash）") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Text("解析路由策略", style = MaterialTheme.typography.labelMedium)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ParseRoutingMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = routingMode == mode,
-                            onClick = { routingMode = mode },
-                            label = { Text(mode.label) }
-                        )
-                    }
-                }
-                Text(
-                    text = routingMode.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("启用 JSON 严格输出模式（response_format）", style = MaterialTheme.typography.bodySmall)
-                    Switch(checked = useJsonFormat, onCheckedChange = { useJsonFormat = it })
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                container.settingsRepository.saveAiConfig(
-                                    AiConfig(
-                                        presetId = presetId,
-                                        baseUrl = baseUrl,
-                                        apiKey = apiKey,
-                                        modelName = modelName,
-                                        routingMode = routingMode,
-                                        useJsonResponseFormat = useJsonFormat
-                                    )
-                                )
-                                Toast.makeText(context, "AI 配置已加密保存", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("保存配置")
-                    }
-
-                    OutlinedButton(
-                        enabled = !testingConnection,
-                        onClick = {
-                            scope.launch {
-                                testingConnection = true
-                                testResultText = null
-                                val cfg = AiConfig(
-                                    presetId = presetId,
-                                    baseUrl = baseUrl,
-                                    apiKey = apiKey,
-                                    modelName = modelName,
-                                    routingMode = routingMode,
-                                    useJsonResponseFormat = useJsonFormat
-                                )
-                                val res = container.aiParserClient.testConnection(cfg)
-                                testResultText = res.fold(
-                                    onSuccess = { it },
-                                    onFailure = { "连接失败：${it.message}" }
-                                )
-                                testingConnection = false
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        if (testingConnection) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        } else {
-                            Text("测试连通性")
-                        }
-                    }
-                }
-
-                if (testResultText != null) {
-                    Text(
-                        text = testResultText!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (testResultText!!.startsWith("连接成功")) Color(0xFF059669) else MaterialTheme.colorScheme.error
-                    )
-                }
             }
 
-            // 4. Reminder Defaults & Desktop Widgets
-            SettingsSectionCard(title = "临期强提醒策略与桌面小组件") {
+            // 2. Reminder Defaults & Desktop Widgets
+            SettingsSectionCard(title = "提醒时间与强提醒") {
                 val reminder = settings.reminderSettings
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -657,116 +470,10 @@ fun SettingsScreen(
                 }
             }
 
-            // 5. Built-in Simulation Test Lab
-            SettingsSectionCard(title = "防漏测试台（一键模拟验证）") {
-                Text(
-                    "无需等待老师发真实通知，可立即模拟一条学习通作业通知走完「解析 → 入库 → 通知提示 → 闹钟编排」全流程，或直接测试临期全屏强提醒效果。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        enabled = !isSimulating,
-                        onClick = {
-                            scope.launch {
-                                isSimulating = true
-                                simStatusText = null
-                                val now = System.currentTimeMillis()
-                                val simTitle = "作业通知"
-                                val simContent = "【作业通知】《概率论与数理统计》第5章随堂习题，请于明天23:59前提交至学习通作业区，要求上传清晰PDF。"
-                                val allPlatforms = container.platformRepository.getAll()
-                                val snap = container.settingsRepository.getSettingsSnapshot()
-                                val msg = IncomingMessage(
-                                    packageName = "com.chaoxing.mobile",
-                                    appLabel = "学习通（模拟）",
-                                    title = simTitle,
-                                    content = simContent,
-                                    postedAtMillis = now
-                                )
-                                val outcome = container.extractionPipeline.extract(msg, allPlatforms, snap)
-                                when (outcome) {
-                                    is ExtractionOutcome.Success -> {
-                                        val cand = outcome.candidate
-                                        val (taskId, decision) = container.taskRepository.upsertCapturedTask(
-                                            cand.task,
-                                            cand.isExtensionUpdate
-                                        )
-                                        container.taskRepository.insertRawLog(
-                                            RawNotificationLogEntity(
-                                                packageName = "com.chaoxing.mobile",
-                                                appLabel = "学习通（模拟）",
-                                                title = simTitle,
-                                                content = simContent,
-                                                postedAtMillis = now,
-                                                contentHash = HashingUtils.sha256("sim|$now|$simContent"),
-                                                decision = decision,
-                                                rejectReason = "模拟测试：${cand.summaryNote}",
-                                                linkedTaskId = taskId
-                                            )
-                                        )
-                                        val saved = container.taskRepository.getTaskById(taskId)
-                                        if (saved != null) {
-                                            container.notificationHelper.showAutoCapturedNotification(saved, decision == LogDecision.UPDATED)
-                                        }
-                                        simStatusText = "模拟捕获成功（${decision.label}）：已将「${cand.task.courseName} · ${cand.task.title}」写入看板与收件箱日志。"
-                                    }
-                                    is ExtractionOutcome.Failed -> {
-                                        simStatusText = "模拟测试异常：${outcome.reason}"
-                                    }
-                                    is ExtractionOutcome.RejectedByAi -> {
-                                        simStatusText = "被 AI 过滤：${outcome.reason}"
-                                    }
-                                    is ExtractionOutcome.RejectedByNoise -> {
-                                        simStatusText = "被预筛拦截：${outcome.reason}"
-                                    }
-                                }
-                                isSimulating = false
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("模拟捕获通知")
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            scope.launch {
-                                val nextTask = container.taskRepository.getActiveTasksSync().firstOrNull()
-                                if (nextTask == null) {
-                                    Toast.makeText(context, "当前无待办任务，请先点击左侧「模拟捕获通知」", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    val intent = Intent(context, UrgentReminderActivity::class.java).apply {
-                                        putExtra(NotificationHelper.EXTRA_TASK_ID, nextTask.id)
-                                    }
-                                    context.startActivity(intent)
-                                }
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.Alarm, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("测试全屏强提醒")
-                    }
-                }
-                if (simStatusText != null) {
-                    Text(
-                        text = simStatusText!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF059669)
-                    )
-                }
-            }
-
-            // 6. Local JSON Backup & Restore
+            // 3. Local JSON Backup & Restore
             SettingsSectionCard(title = "本地数据备份与换机恢复") {
                 Text(
-                    "导出/导入你的自定义网页、小程序平台、全部 DDL 任务与提醒偏好（为保护隐私，不导出加密的 AI API Key）。",
+                    "导出/导入你的自定义网页、小程序平台、全部 DDL 任务与提醒偏好。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -805,7 +512,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 7. In-App OTA Online Update
+            // 4. In-App OTA Online Update
             SettingsSectionCard(title = "应用在线更新（当前 v${BuildConfig.VERSION_NAME}）") {
                 Text(
                     "支持 GitHub Releases 或自定义 JSON / 电脑局域网直连更新，应用内进度条下载并校验 SHA-256 后自动调起系统安装。",

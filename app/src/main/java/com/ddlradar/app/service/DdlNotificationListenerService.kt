@@ -3,6 +3,7 @@ package com.ddlradar.app.service
 import android.app.Notification
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.ddlradar.app.DdlRadarApplication
@@ -13,6 +14,8 @@ import com.ddlradar.app.parser.ExtractionOutcome
 import com.ddlradar.app.parser.HashingUtils
 import com.ddlradar.app.parser.IncomingMessage
 import com.ddlradar.app.parser.PlatformMatcher
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,6 +25,24 @@ import kotlinx.coroutines.launch
 class DdlNotificationListenerService : NotificationListenerService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val captureQueue = NotificationCaptureQueue()
+
+    override fun onCreate() {
+        super.onCreate()
+        // One consumer and a bounded buffer, regardless of notification arrival rate.
+        serviceScope.launch {
+            captureQueue.consume { message ->
+                try {
+                    handleIncomingNotification(message)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    // Android service boundary: one failed database operation must not stop capture.
+                    Log.e("DdlNotificationCapture", "Local notification capture failed", error)
+                }
+            }
+        }
+    }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -53,16 +74,14 @@ class DdlNotificationListenerService : NotificationListenerService() {
         val notificationKey = sbn.key
         notification.contentIntent?.let { PendingIntentRegistry.register(notificationKey, it) }
 
-        serviceScope.launch {
-            handleIncomingNotification(
-                packageName = pkg,
-                title = extracted.title,
-                content = extracted.content,
-                postedAtMillis = postedAt,
-                notificationKey = notificationKey,
-                extraDeepLink = extracted.deepLink
-            )
-        }
+        captureQueue.offer(IncomingMessage(
+            packageName = pkg,
+            title = extracted.title,
+            content = extracted.content,
+            postedAtMillis = postedAt,
+            notificationKey = notificationKey,
+            extraDeepLink = extracted.deepLink
+        ))
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
@@ -72,17 +91,16 @@ class DdlNotificationListenerService : NotificationListenerService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        captureQueue.close()
         serviceScope.cancel()
     }
 
-    private suspend fun handleIncomingNotification(
-        packageName: String,
-        title: String,
-        content: String,
-        postedAtMillis: Long,
-        notificationKey: String,
-        extraDeepLink: String
-    ) {
+    private suspend fun handleIncomingNotification(incoming: IncomingMessage) {
+        val packageName = incoming.packageName
+        val title = incoming.title
+        val content = incoming.content
+        val postedAtMillis = incoming.postedAtMillis
+        val notificationKey = incoming.notificationKey
         val app = applicationContext as? DdlRadarApplication ?: return
         val container = app.container
         val platforms = container.platformRepository.getAll()
@@ -101,15 +119,7 @@ class DdlNotificationListenerService : NotificationListenerService() {
         }
 
         val settings = container.settingsRepository.getSettingsSnapshot()
-        val message = IncomingMessage(
-            packageName = packageName,
-            appLabel = watchedApp.name,
-            title = title,
-            content = content,
-            postedAtMillis = postedAtMillis,
-            notificationKey = notificationKey,
-            extraDeepLink = extraDeepLink
-        )
+        val message = incoming.copy(appLabel = watchedApp.name)
 
         val outcome = container.extractionPipeline.extract(
             message = message,
@@ -176,22 +186,6 @@ class DdlNotificationListenerService : NotificationListenerService() {
                 )
             }
 
-            is ExtractionOutcome.RejectedByAi -> {
-                container.taskRepository.insertRawLog(
-                    RawNotificationLogEntity(
-                        packageName = packageName,
-                        appLabel = watchedApp.name,
-                        title = title,
-                        content = content,
-                        postedAtMillis = postedAtMillis,
-                        contentHash = normalizedHash,
-                        decision = LogDecision.AI_REJECTED,
-                        rejectReason = outcome.reason,
-                        notificationKey = notificationKey
-                    )
-                )
-            }
-
             is ExtractionOutcome.Failed -> {
                 var linkedId: Long? = null
                 outcome.fallbackCandidates.forEach { fallback ->
@@ -209,7 +203,7 @@ class DdlNotificationListenerService : NotificationListenerService() {
                         content = content,
                         postedAtMillis = postedAtMillis,
                         contentHash = normalizedHash,
-                        decision = LogDecision.AI_ERROR,
+                        decision = LogDecision.REJECTED_NOISE,
                         rejectReason = outcome.reason,
                         linkedTaskId = linkedId,
                         notificationKey = notificationKey
@@ -297,4 +291,51 @@ class DdlNotificationListenerService : NotificationListenerService() {
         }
         return ""
     }
+}
+
+/** Framework-free bounded admission and debounce. Full queues drop new arrivals without reserving a fingerprint. */
+internal class NotificationCaptureQueue(
+    capacity: Int = 64,
+    private val maxFingerprints: Int = 512,
+    private val debounceMillis: Long = 30_000L,
+    private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000L }
+) {
+    init {
+        require(capacity > 0)
+        require(maxFingerprints > 0)
+        require(debounceMillis > 0)
+    }
+
+    private val channel = Channel<IncomingMessage>(capacity)
+    private val fingerprints = LinkedHashMap<String, Long>(16, 0.75f, true)
+
+    @Synchronized
+    fun offer(message: IncomingMessage): Boolean {
+        val now = nowMillis()
+        fingerprints.entries.removeAll { now - it.value >= debounceMillis }
+        val fingerprint = HashingUtils.sha256(
+            "${message.packageName.length}:${message.packageName}" +
+                "${message.title.trim().length}:${message.title.trim()}${message.content.trim()}"
+        )
+        if (fingerprints.containsKey(fingerprint)) {
+            // Sliding debounce: repeated refreshes remain suppressed until a quiet window.
+            fingerprints[fingerprint] = now
+            return false
+        }
+        if (!channel.trySend(message).isSuccess) return false
+        fingerprints[fingerprint] = now
+        if (fingerprints.size > maxFingerprints) {
+            fingerprints.remove(fingerprints.keys.first())
+        }
+        return true
+    }
+
+    @Synchronized
+    internal fun cachedFingerprintCount(): Int = fingerprints.size
+
+    suspend fun consume(process: suspend (IncomingMessage) -> Unit) {
+        for (message in channel) process(message)
+    }
+
+    fun close() = channel.close()
 }

@@ -23,7 +23,7 @@ object PlatformMatcher {
         val combined = message.combinedText()
         val combinedLower = combined.lowercase()
         val extractedUrl = extractFirstUrlOrScheme(combined).ifBlank {
-            message.extraDeepLink.trim()
+            extractFirstUrlOrScheme(message.extraDeepLink)
         }
         val enabledPlatforms = platforms.filter { it.isEnabled }
 
@@ -116,8 +116,8 @@ object PlatformMatcher {
             val extractedHost = extractHost(extractedUrl)
             val platformHost = extractHost(platform.targetUrlOrScheme)
             if (extractedHost.isNotBlank() && platformHost.isNotBlank() &&
-                (extractedHost.contains(platformHost, ignoreCase = true) ||
-                    platformHost.contains(extractedHost, ignoreCase = true))
+                (extractedHost.equals(platformHost, ignoreCase = true) ||
+                    extractedHost.endsWith(".$platformHost", ignoreCase = true))
             ) {
                 return true
             }
@@ -131,20 +131,26 @@ object PlatformMatcher {
         extractedUrl: String
     ): Boolean {
         val nameLower = platform.name.trim().lowercase()
-        if (nameLower.length >= 2 && textLower.contains(nameLower)) {
+        if (nameLower.length >= 2 && containsKeyword(textLower, nameLower)) {
             return true
         }
-        val targetLower = platform.targetUrlOrScheme.trim().lowercase()
-        if (targetLower.length >= 6 &&
-            extractedUrl.isNotBlank() &&
-            extractedUrl.lowercase().contains(targetLower)
-        ) {
-            return true
+        if (extractedUrl.isNotBlank() && platform.targetUrlOrScheme.isNotBlank()) {
+            val extractedHost = extractHost(extractedUrl)
+            val targetHost = extractHost(platform.targetUrlOrScheme)
+            if (targetHost.isNotBlank() && (extractedHost.equals(targetHost, ignoreCase = true) ||
+                    extractedHost.endsWith(".$targetHost", ignoreCase = true))) return true
+            if (extractedUrl.equals(platform.targetUrlOrScheme.trim(), ignoreCase = true)) return true
         }
         return platform.keywordList().any { kw ->
-            kw.length >= 2 && textLower.contains(kw.lowercase())
+            kw.length >= 2 && containsKeyword(textLower, kw.lowercase())
         }
     }
+
+    private fun containsKeyword(text: String, keyword: String): Boolean =
+        if (keyword.all { it.code < 128 }) {
+            Regex("(?<![a-z0-9_])${Regex.escape(keyword)}(?![a-z0-9_])", RegexOption.IGNORE_CASE)
+                .containsMatchIn(text)
+        } else text.contains(keyword, ignoreCase = true)
 
     private fun extractHost(url: String): String =
         runCatching { URI(url).host.orEmpty() }.getOrDefault("")

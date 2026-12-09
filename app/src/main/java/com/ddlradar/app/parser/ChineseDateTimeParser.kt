@@ -10,19 +10,19 @@ import java.time.ZonedDateTime
 object ChineseDateTimeParser {
 
     private val DEADLINE_ANCHOR_REGEX = Regex(
-        """(截止时间|截止日期|截止至|截止到|截止|延期至|推迟到|延长至|改为|请于|请在|最晚|务必于|于|在)([^\n。；！!]{0,36})"""
+        """(截止时间|截止日期|截止至|截止到|截止|延期至|延期到|推迟至|推迟到|延长至|改为|请于|请在|最晚|务必于)([^\n。；！!]{0,40})"""
     )
 
     private val FULL_DATE_REGEX = Regex(
-        """(20\d{2})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*[日号]?"""
+        """(?<!\d)(20\d{2})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*[日号]?"""
     )
 
     private val MONTH_DAY_REGEX = Regex(
-        """(\d{1,2})\s*(?:月|[/\.])\s*(\d{1,2})\s*[日号]?"""
+        """(?<![\d./-])(\d{1,2})\s*(?:月|/|\.)(\d{1,2})\s*[日号]?(?!\d)"""
     )
 
     private val DAY_ONLY_REGEX = Regex(
-        """(?:本月|这月)?(\d{1,2})\s*[号日]"""
+        """(?<![\d月/.-])(?:本月|这月)?(\d{1,2})\s*[号日]"""
     )
 
     private val RELATIVE_DAY_REGEX = Regex(
@@ -30,15 +30,15 @@ object ChineseDateTimeParser {
     )
 
     private val WEEKDAY_REGEX = Regex(
-        """(下下周|下周|下星期|下礼拜|本周|这周|本星期|这星期|周|星期|礼拜)([一二三四五六日天1-7])"""
+        """(下下周|下周|下星期|下礼拜|本周|这周|本星期|这星期|周|星期|礼拜)([一二三四五六日天1-7])(?:前|以前)?"""
     )
 
     private val CLOCK_COLON_REGEX = Regex(
-        """(凌晨|早上|早|上午|中午|下午|傍晚|晚上|晚|今晚|明晚)?\s*([012]?\d)\s*[:：]\s*(\d{2})"""
+        """(?<![\d:：])(凌晨|早上|早|上午|中午|下午|傍晚|晚上|晚|今晚|明晚)?\s*(\d{1,2})\s*[:：]\s*(\d{2})(?!\d)"""
     )
 
     private val CLOCK_CHINESE_REGEX = Regex(
-        """(凌晨|早上|早|上午|中午|下午|傍晚|晚上|晚|今晚|明晚)?\s*([012]?\d|[一二三四五六七八九十两]{1,3})\s*[点时](半|整|(\d{1,2})\s*分?)?"""
+        """(?<!\d)(凌晨|早上|早|上午|中午|下午|傍晚|晚上|晚|今晚|明晚)?\s*(\d{1,2}|[一二三四五六七八九十两]{1,3})\s*(?:点|时(?!间))(半|整|一刻|三刻|(\d{1,2})\s*分?)?"""
     )
 
     fun parse(
@@ -48,17 +48,22 @@ object ChineseDateTimeParser {
     ): ParsedDateTime? {
         val refZdt = Instant.ofEpochMilli(referenceTimeMillis).atZone(zoneId)
 
-        // Prioritize clauses explicitly near deadline anchor words ("截止", "延期至", "请于", etc.)
-        val anchorSnippets = DEADLINE_ANCHOR_REGEX.findAll(text)
-            .map { it.value }
-            .toList()
+        // Extensions supersede the old deadline, including dates in the same clause.
+        val extension = Regex("""(?:延期至|延期到|推迟至|推迟到|延长至|截止时间改为|截止改为)([^。；;\n]+)""")
+            .findAll(text).lastOrNull()
+        if (extension != null) return parseFromSegment(extension.groupValues[1], refZdt, zoneId)
 
-        for (snippet in anchorSnippets) {
-            parseFromSegment(snippet, refZdt, zoneId)?.let { return it }
+        // Prefer explicit deadlines over publication dates.
+        for (anchor in DEADLINE_ANCHOR_REGEX.findAll(text)) {
+            parseFromSegment(text.substring(anchor.range.first), refZdt, zoneId)?.let { return it }
+            val preceding = text.substring(0, anchor.range.first)
+                .substringAfterLast('\n').substringAfterLast('。').substringAfterLast('；')
+                .substringAfterLast('，').substringAfterLast(',')
+            parseFromSegment(preceding, refZdt, zoneId)?.let { return it }
         }
 
         // Also check clauses preceding "前" (e.g. "本周五晚上8点前提交")
-        val beforePattern = Regex("""([^\n，,。；！!]{2,26})(?:之?前|以前)(?:提交|上交|交|完成|截止|发)?""")
+        val beforePattern = Regex("""([^\n，,。；！!]{2,40})(?:之?前|以前)(?:提交|上交|交|完成|截止|发)?""")
         for (match in beforePattern.findAll(text)) {
             parseFromSegment(match.groupValues[1], refZdt, zoneId)?.let { return it }
         }
@@ -77,6 +82,7 @@ object ChineseDateTimeParser {
         var dateMatchedText = ""
         var dateConfidence = 0.0f
         var impliedPeriod: String? = null
+        var dateEnd = 0
 
         // 1. Full YYYY-MM-DD / YYYY年M月D日
         FULL_DATE_REGEX.find(segment)?.let { m ->
@@ -87,9 +93,11 @@ object ChineseDateTimeParser {
                 resolvedDate = runCatching { LocalDate.of(y, mo!!, d!!) }.getOrNull()
                 if (resolvedDate != null) {
                     dateMatchedText = m.value
+                    dateEnd = m.range.last + 1
                     dateConfidence = 0.96f
                 }
             }
+            if (resolvedDate == null) return null
         }
 
         // 2. Month-Day (12月10日 / 12/10 / 12.10)
@@ -105,9 +113,11 @@ object ChineseDateTimeParser {
                     if (candidate != null) {
                         resolvedDate = candidate
                         dateMatchedText = m.value
+                        dateEnd = m.range.last + 1
                         dateConfidence = 0.90f
                     }
                 }
+                if (resolvedDate == null) return null
             }
         }
 
@@ -126,6 +136,7 @@ object ChineseDateTimeParser {
                 if (token == "明早") impliedPeriod = "早上"
                 resolvedDate = refDate.plusDays(offset)
                 dateMatchedText = token
+                dateEnd = m.range.last + 1
                 dateConfidence = 0.90f
             }
         }
@@ -152,6 +163,7 @@ object ChineseDateTimeParser {
                         }
                     }
                     dateMatchedText = m.value
+                    dateEnd = m.range.last + 1
                     dateConfidence = 0.88f
                 }
             }
@@ -163,34 +175,46 @@ object ChineseDateTimeParser {
                 val d = m.groupValues[1].toIntOrNull()
                 if (d != null && d in 1..31) {
                     var candidate = runCatching { LocalDate.of(refDate.year, refDate.month, d) }.getOrNull()
-                    if (candidate != null && candidate.isBefore(refDate)) {
+                    if (candidate != null && candidate.isBefore(refDate) &&
+                        !m.value.startsWith("本月") && !m.value.startsWith("这月")) {
                         val nextMonth = refDate.plusMonths(1)
                         candidate = runCatching { LocalDate.of(nextMonth.year, nextMonth.month, d) }.getOrNull()
                     }
                     if (candidate != null) {
                         resolvedDate = candidate
                         dateMatchedText = m.value
+                        dateEnd = m.range.last + 1
                         dateConfidence = 0.80f
                     }
                 }
             }
         }
 
-        // Parse explicit time-of-day
-        val parsedTime = parseClockTime(segment, impliedPeriod)
+        if (resolvedDate == null && segment.contains("月底")) {
+            resolvedDate = refDate.withDayOfMonth(refDate.lengthOfMonth())
+            dateMatchedText = "月底"
+            dateConfidence = 0.84f
+            dateEnd = segment.indexOf("月底") + 2
+        }
+
+        // Never attach an earlier publication clock to the selected date.
+        val timeSegment = segment.substring(dateEnd).substringBefore('，').substringBefore(',')
+        val parsedTime = parseClockTime(timeSegment, impliedPeriod)
+        if (parsedTime == null && (CLOCK_COLON_REGEX.containsMatchIn(timeSegment) ||
+                CLOCK_CHINESE_REGEX.containsMatchIn(timeSegment))) return null
 
         if (resolvedDate == null && parsedTime == null) {
             return null
         }
 
         val finalDate = resolvedDate ?: run {
-            val t = parsedTime!!.first
+            val t = parsedTime!!.time
             val todayCandidate = ZonedDateTime.of(refDate, t, zoneId)
             if (todayCandidate.isAfter(refZdt)) refDate else refDate.plusDays(1)
         }
 
         val (finalTime, timeText, isExact) = when {
-            parsedTime != null -> Triple(parsedTime.first, parsedTime.second, true)
+            parsedTime != null -> Triple(parsedTime.time, parsedTime.text, true)
             impliedPeriod == "早上" -> Triple(LocalTime.of(9, 0), "", false)
             segment.contains("中午") -> Triple(LocalTime.of(12, 0), "中午", false)
             segment.contains("上午") -> Triple(LocalTime.of(12, 0), "上午", false)
@@ -198,7 +222,9 @@ object ChineseDateTimeParser {
             else -> Triple(LocalTime.of(23, 59), "", false)
         }
 
-        val finalZdt = ZonedDateTime.of(finalDate, finalTime, zoneId)
+        val finalZdt = ZonedDateTime.of(
+            if (parsedTime?.nextDay == true) finalDate.plusDays(1) else finalDate, finalTime, zoneId
+        )
         val combinedMatch = listOf(dateMatchedText, timeText)
             .filter { it.isNotBlank() }
             .joinToString(" ")
@@ -218,17 +244,22 @@ object ChineseDateTimeParser {
         )
     }
 
+    private data class ClockTime(val time: LocalTime, val text: String, val nextDay: Boolean = false)
+
     private fun parseClockTime(
         segment: String,
         impliedPeriod: String?
-    ): Pair<LocalTime, String>? {
+    ): ClockTime? {
         CLOCK_COLON_REGEX.find(segment)?.let { m ->
             val period = m.groupValues[1].ifBlank { impliedPeriod.orEmpty() }
             val rawHour = m.groupValues[2].toIntOrNull() ?: return@let
             val minute = m.groupValues[3].toIntOrNull() ?: return@let
+            if (rawHour == 24 && minute == 0 && period.isBlank()) {
+                return ClockTime(LocalTime.MIDNIGHT, m.value.trim(), nextDay = true)
+            }
             val hour = adjustHourForPeriod(rawHour, period)
             if (hour in 0..23 && minute in 0..59) {
-                return LocalTime.of(hour, minute) to m.value.trim()
+                return ClockTime(LocalTime.of(hour, minute), m.value.trim())
             }
         }
 
@@ -238,12 +269,17 @@ object ChineseDateTimeParser {
             val minutePart = m.groupValues[3]
             val minute = when {
                 minutePart == "半" -> 30
-                m.groupValues[4].isNotBlank() -> m.groupValues[4].toIntOrNull() ?: 0
+                minutePart == "一刻" -> 15
+                minutePart == "三刻" -> 45
+                m.groupValues[4].isNotBlank() -> m.groupValues[4].toInt()
                 else -> 0
             }
             val hour = adjustHourForPeriod(rawHour, period)
+            if (rawHour == 24 && minute == 0 && period.isBlank()) {
+                return ClockTime(LocalTime.MIDNIGHT, m.value.trim(), nextDay = true)
+            }
             if (hour in 0..23 && minute in 0..59) {
-                return LocalTime.of(hour, minute) to m.value.trim()
+                return ClockTime(LocalTime.of(hour, minute), m.value.trim())
             }
         }
 
@@ -251,7 +287,6 @@ object ChineseDateTimeParser {
     }
 
     private fun adjustHourForPeriod(hour: Int, period: String): Int {
-        if (hour == 24) return 23
         return when (period) {
             "下午", "傍晚", "晚上", "晚", "今晚", "明晚" -> if (hour in 1..11) hour + 12 else hour
             "中午" -> if (hour in 1..5) hour + 12 else hour

@@ -70,4 +70,18 @@ class LocalRuleParserTest {
         assertEquals("软件工程", local.courseName)
         assertTrue(local.submissionRequirement.contains("PDF"))
     }
+
+    @Test
+    fun recognizesQuestionnaireAndCleansGreetingAndRequirement() {
+        val msg = IncomingMessage(
+            title = "数据结构课程群(56)",
+            content = "同学们好，请填写课程反馈表单，今晚23:59前提交，格式为PDF。",
+            postedAtMillis = refMillis,
+            isManualInput = true
+        )
+        val result = LocalRuleParser.parse(msg, PlatformMatcher.match(msg, platforms), zone)
+        assertEquals(TaskType.NOTICE, result.taskType)
+        assertEquals("数据结构", result.courseName)
+        assertTrue(result.submissionRequirement.contains("PDF"))
+    }
 }

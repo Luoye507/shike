@@ -90,7 +90,7 @@ object LocalRuleParser {
         zoneId: ZoneId = ZoneId.of("Asia/Shanghai")
     ): LocalParseResult {
         val fullText = message.combinedText()
-        val parsedDateTime = ChineseDateTimeParser.parse(fullText, message.postedAtMillis, zoneId)
+        val parsedDateTime = ChineseDateTimeParser.parse(message.content.ifBlank { fullText }, message.postedAtMillis, zoneId)
         val courseName = extractCourseName(message, fullText)
         val taskType = detectTaskType(fullText)
         val locationOrPlatform = extractLocationOrPlatform(fullText, matchedPlatform)
@@ -174,12 +174,14 @@ object LocalRuleParser {
         return when {
             listOf("考试", "期中", "期末", "补考", "测验", "小测", "随堂测", "试卷").any { lower.contains(it) } ->
                 TaskType.EXAM
-            listOf("实验报告", "实验", "上机", "实训", "pta", "oj").any { lower.contains(it) } ->
+            listOf("实验报告", "实验", "上机", "实训").any { lower.contains(it) } ->
                 TaskType.LAB
-            listOf("答辩", "汇报", "展示", "ppt", "pre", "演讲", "开题").any { lower.contains(it) } ->
+            listOf("答辩", "汇报", "展示", "演讲", "开题").any { lower.contains(it) } ||
+                Regex("""(?<![a-z0-9_])(?:ppt|pre)(?![a-z0-9_])""").containsMatchIn(lower) ->
                 TaskType.PRESENTATION
             listOf("签到", "考勤", "点名", "打卡", "接龙").any { lower.contains(it) } ->
                 TaskType.SIGN_IN
+            listOf("表单", "收集表", "问卷", "评教").any { lower.contains(it) } -> TaskType.NOTICE
             listOf("作业", "论文", "报告", "习题", "大作业", "读书笔记", "周报", "提交", "上交", "课设").any { lower.contains(it) } ->
                 TaskType.HOMEWORK
             listOf("选课", "退课", "评教", "报名", "通知", "公告", "问卷").any { lower.contains(it) } ->
@@ -223,7 +225,8 @@ object LocalRuleParser {
             .replace(Regex("""【[^】]{1,16}】"""), "")
             .replace(Regex("""\[小程序\]"""), "")
             .replace("《$courseName》", "")
-            .replace(Regex("""\s+"""), " ")
+            .replace(Regex("""^[^：:\n]{1,12}[:：]\s*(?=@|请|同学|大家|《)"""), "")
+            .replace(Regex("""[ \t]+"""), " ")
             .trim()
 
         val firstClause = base.split('。', '\n', '！', '!', '；', ';')
@@ -231,7 +234,10 @@ object LocalRuleParser {
             .firstOrNull { it.length >= 4 }
             ?: base
 
-        val cleaned = firstClause.trimStart('：', ':', '，', ',', '-', '—').trim()
+        val withoutGreeting = firstClause.replace(
+            Regex("""^(?:同学们?|各位同学|大家)(?:大家)?好?[，,：:\s]+"""), ""
+        )
+        val cleaned = withoutGreeting.trimStart('：', ':', '，', ',', '-', '—').trim()
         return when {
             cleaned.length in 3..42 -> cleaned
             cleaned.length > 42 -> cleaned.take(40) + "…"

@@ -2,7 +2,6 @@ package com.ddlradar.app.ui.dashboard
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -31,23 +30,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -97,7 +90,6 @@ import com.ddlradar.app.data.model.TaskStatus
 import com.ddlradar.app.data.model.TaskType
 import com.ddlradar.app.di.AppContainer
 import com.ddlradar.app.reminder.PermissionHelper
-import com.ddlradar.app.service.CalendarSyncHelper
 import com.ddlradar.app.service.SourceJumpRouter
 import com.ddlradar.app.ui.common.CountdownFormatter
 import com.ddlradar.app.ui.common.NotificationOnboardingDialog
@@ -107,13 +99,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.Calendar
-
-private enum class DashboardTabFilter(val label: String) {
-    ACTIVE("全部待办"),
-    URGENT_24H("24h 高危"),
-    NEEDS_REVIEW("待确认"),
-    COMPLETED("已完成")
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -137,12 +122,10 @@ fun DashboardScreen(
     var searchVisible by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var groupByCourse by remember { mutableStateOf(false) }
-    var confirmClearCompleted by remember { mutableStateOf(false) }
-    var confirmArchiveOverdue by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showGuideDialog by remember { mutableStateOf(false) }
     var dismissedGuideInSession by remember { mutableStateOf(false) }
-    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var boundaryNowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var resumeTick by remember { mutableIntStateOf(0) }
 
     DisposableEffect(lifecycleOwner) {
@@ -166,8 +149,8 @@ fun DashboardScreen(
 
     LaunchedEffect(Unit) {
         while (true) {
-            delay(1000L)
-            nowMillis = System.currentTimeMillis()
+            delay(60_000L)
+            boundaryNowMillis = System.currentTimeMillis()
         }
     }
 
@@ -192,72 +175,21 @@ fun DashboardScreen(
             .take(10)
     }
 
-    fun handleCardClick(task: DdlTaskEntity) {
-        if (tapCardDirectJump && task.status != TaskStatus.COMPLETED) {
-            val res = SourceJumpRouter.jumpToTask(context, task, platformMap[task.platformId], showToast = true)
-            if (!res.success) {
-                onOpenTask(task.id)
-            }
-        } else {
-            onOpenTask(task.id)
-        }
-    }
-
     val activeTasks = remember(allTasks) {
         allTasks.filter { it.status == TaskStatus.PENDING || it.status == TaskStatus.NEEDS_REVIEW }
             .sortedBy { it.deadlineEpochMillis }
     }
-    val urgent24hCount = remember(activeTasks, nowMillis) {
-        activeTasks.count { it.deadlineEpochMillis - nowMillis <= 24 * 3_600_000L }
-    }
-    val reviewCount = remember(allTasks) {
-        allTasks.count { it.status == TaskStatus.NEEDS_REVIEW }
-    }
-    val completedCount = remember(allTasks) {
-        allTasks.count { it.status == TaskStatus.COMPLETED }
-    }
-    val overdueCount = remember(activeTasks, nowMillis) {
-        activeTasks.count { it.deadlineEpochMillis < nowMillis }
-    }
-    val heroTask = activeTasks.firstOrNull()
+    val summary = remember(allTasks, boundaryNowMillis) { summarizeTasks(allTasks, boundaryNowMillis) }
+    val urgent24hCount = summary.urgent24hCount
+    val completedCount = summary.completedCount
 
-    val displayedTasks = remember(allTasks, selectedFilter, selectedPlatformId, searchQuery, nowMillis) {
-        val base = when (selectedFilter) {
-            DashboardTabFilter.ACTIVE -> allTasks.filter {
-                it.status == TaskStatus.PENDING || it.status == TaskStatus.NEEDS_REVIEW
-            }.sortedBy { it.deadlineEpochMillis }
-            DashboardTabFilter.URGENT_24H -> allTasks.filter {
-                (it.status == TaskStatus.PENDING || it.status == TaskStatus.NEEDS_REVIEW) &&
-                    it.deadlineEpochMillis - nowMillis <= 24 * 3_600_000L
-            }.sortedBy { it.deadlineEpochMillis }
-            DashboardTabFilter.NEEDS_REVIEW -> allTasks.filter {
-                it.status == TaskStatus.NEEDS_REVIEW
-            }.sortedBy { it.deadlineEpochMillis }
-            DashboardTabFilter.COMPLETED -> allTasks.filter {
-                it.status == TaskStatus.COMPLETED
-            }.sortedByDescending { it.updatedAt }
-        }
-        val byPlatform = if (selectedPlatformId == null) base
-        else base.filter { it.platformId == selectedPlatformId }
-
-        val q = searchQuery.trim()
-        if (q.isEmpty()) byPlatform
-        else byPlatform.filter { task ->
-            task.courseName.contains(q, ignoreCase = true) ||
-                task.title.contains(q, ignoreCase = true) ||
-                task.sourcePlatformName.contains(q, ignoreCase = true) ||
-                task.locationOrPlatform.contains(q, ignoreCase = true) ||
-                task.submissionRequirement.contains(q, ignoreCase = true)
-        }
+    val displayedTasks = remember(allTasks, selectedFilter, selectedPlatformId, searchQuery, boundaryNowMillis) {
+        filterAndSortTasks(allTasks, selectedFilter, selectedPlatformId, searchQuery, boundaryNowMillis)
     }
 
     val groupedByCourse = remember(displayedTasks, groupByCourse) {
         if (!groupByCourse) emptyList()
-        else displayedTasks
-            .groupBy { it.courseName.ifBlank { "未分类课程" } }
-            .entries
-            .sortedBy { (_, list) -> list.minOfOrNull { it.deadlineEpochMillis } ?: Long.MAX_VALUE }
-            .map { it.key to it.value }
+        else groupTasksByCourse(displayedTasks)
     }
 
     Scaffold(
@@ -266,11 +198,6 @@ fun DashboardScreen(
                 title = {
                     Column {
                         Text("拾刻", fontWeight = FontWeight.Bold)
-                        Text(
-                            text = "拾起每个重要截止时刻 · 全平台防漏看板",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 },
                 actions = {
@@ -304,7 +231,7 @@ fun DashboardScreen(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                 ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = "AI 粘贴识别")
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = "快速添加任务")
                 }
                 FloatingActionButton(
                     onClick = { showAddDialog = true },
@@ -372,20 +299,10 @@ fun DashboardScreen(
             }
 
             item {
-                HeroCountdownCard(
-                    heroTask = heroTask,
-                    activeCount = activeTasks.size,
-                    urgent24hCount = urgent24hCount,
-                    reviewCount = reviewCount,
-                    nowMillis = nowMillis,
-                    tapDirectJump = tapCardDirectJump,
-                    onJump = { task ->
-                        val res = SourceJumpRouter.jumpToTask(context, task, platformMap[task.platformId])
-                        if (!res.success) onOpenTask(task.id)
-                    },
-                    onOpenDetail = { task -> onOpenTask(task.id) },
-                    onOpenReview = onNavigateToInbox
-                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("待办 ${summary.activeCount} 项", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    if (urgent24hCount > 0) Text("紧急 $urgent24hCount", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
+                }
             }
 
             if (quickLaunchPlatforms.isNotEmpty()) {
@@ -474,7 +391,6 @@ fun DashboardScreen(
                                 val badge = when (tab) {
                                     DashboardTabFilter.ACTIVE -> " (${activeTasks.size})"
                                     DashboardTabFilter.URGENT_24H -> if (urgent24hCount > 0) " ($urgent24hCount)" else ""
-                                    DashboardTabFilter.NEEDS_REVIEW -> if (reviewCount > 0) " ($reviewCount)" else ""
                                     DashboardTabFilter.COMPLETED -> if (completedCount > 0) " ($completedCount)" else ""
                                 }
                                 Text("${tab.label}$badge")
@@ -489,36 +405,6 @@ fun DashboardScreen(
                         },
                         label = { Text("按课程分组") }
                     )
-                }
-            }
-
-            if ((selectedFilter == DashboardTabFilter.COMPLETED && completedCount > 0) ||
-                (selectedFilter == DashboardTabFilter.ACTIVE && overdueCount > 0)
-            ) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (selectedFilter == DashboardTabFilter.ACTIVE && overdueCount > 0) {
-                            AssistChip(
-                                onClick = { confirmArchiveOverdue = true },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                                label = { Text("一键归档已过期 ($overdueCount)") }
-                            )
-                        }
-                        if (selectedFilter == DashboardTabFilter.COMPLETED && completedCount > 0) {
-                            AssistChip(
-                                onClick = { confirmClearCompleted = true },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                                label = { Text("一键清空已完成 ($completedCount)") }
-                            )
-                        }
-                    }
                 }
             }
 
@@ -590,9 +476,9 @@ fun DashboardScreen(
                             }
                             if (earliest != null && selectedFilter != DashboardTabFilter.COMPLETED) {
                                 Text(
-                                    text = "最近：${CountdownFormatter.formatRemainingShort(earliest, nowMillis)}",
+                                    text = "最近：${CountdownFormatter.formatRemainingShort(earliest, boundaryNowMillis)}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = CountdownFormatter.urgencyLevel(earliest, nowMillis).color
+                                    color = CountdownFormatter.urgencyLevel(earliest, boundaryNowMillis).color
                                 )
                             }
                         }
@@ -601,16 +487,10 @@ fun DashboardScreen(
                         DdlTaskCard(
                             task = task,
                             platform = platformMap[task.platformId],
-                            nowMillis = nowMillis,
-                            tapDirectJump = tapCardDirectJump,
-                            onCardClick = { handleCardClick(task) },
-                            onEditDetail = { onOpenTask(task.id) },
+                            onCardClick = { onOpenTask(task.id) },
                             onJump = {
                                 val res = SourceJumpRouter.jumpToTask(context, task, platformMap[task.platformId])
                                 if (!res.success) onOpenTask(task.id)
-                            },
-                            onSyncCalendar = {
-                                CalendarSyncHelper.syncTaskToSystemCalendar(context, task)
                             },
                             onToggleDone = {
                                 scope.launch {
@@ -629,16 +509,10 @@ fun DashboardScreen(
                     DdlTaskCard(
                         task = task,
                         platform = platformMap[task.platformId],
-                        nowMillis = nowMillis,
-                        tapDirectJump = tapCardDirectJump,
-                        onCardClick = { handleCardClick(task) },
-                        onEditDetail = { onOpenTask(task.id) },
+                        onCardClick = { onOpenTask(task.id) },
                         onJump = {
                             val res = SourceJumpRouter.jumpToTask(context, task, platformMap[task.platformId])
                             if (!res.success) onOpenTask(task.id)
-                        },
-                        onSyncCalendar = {
-                            CalendarSyncHelper.syncTaskToSystemCalendar(context, task)
                         },
                         onToggleDone = {
                             scope.launch {
@@ -668,50 +542,6 @@ fun DashboardScreen(
         )
     }
 
-    if (confirmClearCompleted) {
-        AlertDialog(
-            onDismissRequest = { confirmClearCompleted = false },
-            title = { Text("清空已完成任务？") },
-            text = { Text("将永久删除当前 $completedCount 条已完成的 DDL 记录，待办任务不受影响。") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        confirmClearCompleted = false
-                        scope.launch {
-                            val removed = container.taskRepository.clearCompletedTasks()
-                            Toast.makeText(context, "已清理 $removed 条已完成任务", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                ) { Text("确认清空") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmClearCompleted = false }) { Text("取消") }
-            }
-        )
-    }
-
-    if (confirmArchiveOverdue) {
-        AlertDialog(
-            onDismissRequest = { confirmArchiveOverdue = false },
-            title = { Text("一键归档已过期任务？") },
-            text = { Text("将把 $overdueCount 条已超过截止时间的待办标记为「已完成」并取消其残余提醒，仍可在已完成列表恢复。") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        confirmArchiveOverdue = false
-                        scope.launch {
-                            val archived = container.taskRepository.completeOverdueTasks()
-                            Toast.makeText(context, "已归档 $archived 条已过期 DDL", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                ) { Text("确认归档") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmArchiveOverdue = false }) { Text("取消") }
-            }
-        )
-    }
-
     if (showGuideDialog) {
         NotificationOnboardingDialog(
             platforms = platforms,
@@ -736,164 +566,16 @@ fun DashboardScreen(
 }
 
 @Composable
-private fun HeroCountdownCard(
-    heroTask: DdlTaskEntity?,
-    activeCount: Int,
-    urgent24hCount: Int,
-    reviewCount: Int,
-    nowMillis: Long,
-    tapDirectJump: Boolean,
-    onJump: (DdlTaskEntity) -> Unit,
-    onOpenDetail: (DdlTaskEntity) -> Unit,
-    onOpenReview: () -> Unit
-) {
-    val urgency = heroTask?.let { CountdownFormatter.urgencyLevel(it.deadlineEpochMillis, nowMillis) }
-    val gradientColors = when {
-        heroTask == null -> listOf(Color(0xFF1E3A8A), Color(0xFF2563EB))
-        urgency?.name in listOf("OVERDUE", "CRITICAL") -> listOf(Color(0xFF991B1B), Color(0xFFDC2626))
-        urgency?.name == "WARNING" -> listOf(Color(0xFFB45309), Color(0xFFD97706))
-        else -> listOf(Color(0xFF1E40AF), Color(0xFF2563EB))
-    }
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = heroTask != null) {
-                heroTask?.let { if (tapDirectJump) onJump(it) else onOpenDetail(it) }
-            },
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Brush.linearGradient(gradientColors))
-                .padding(20.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (heroTask != null) "最近截止倒计时" else "当前全部清空",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color(0xFFE2E8F0)
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HeroStatPill("待办 $activeCount")
-                        if (urgent24hCount > 0) HeroStatPill("24h高危 $urgent24hCount", highlight = true)
-                    }
-                }
-
-                if (heroTask != null) {
-                    Text(
-                        text = CountdownFormatter.formatDetailedCountdown(heroTask.deadlineEpochMillis, nowMillis),
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = Color(0xFFFEF08A),
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(
-                        text = "【${heroTask.courseName}】${heroTask.title}",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${heroTask.sourcePlatformName}（${heroTask.sourcePlatformType.label}）· ${CountdownFormatter.formatDeadlineFull(heroTask.deadlineEpochMillis)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFE2E8F0)
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = { onJump(heroTask) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.White,
-                                contentColor = Color(0xFF0F172A)
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("去写作业", fontWeight = FontWeight.Bold)
-                        }
-                        OutlinedButton(
-                            onClick = { onOpenDetail(heroTask) },
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("详情")
-                        }
-                        if (reviewCount > 0) {
-                            OutlinedButton(
-                                onClick = onOpenReview,
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                            ) {
-                                Text("待确认 $reviewCount 条")
-                            }
-                        }
-                    }
-                } else {
-                    Text(
-                        text = "暂无即将截止的作业或日程",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White
-                    )
-                    Text(
-                        text = "开启通知监听自动捕获学习通/雨课堂/微信QQ通知，或点击右下角粘贴群消息用 AI 提取。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFDBEAFE)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeroStatPill(text: String, highlight: Boolean = false) {
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = if (highlight) Color(0x33FEF08A) else Color(0x26FFFFFF)
-    ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.labelSmall,
-            color = if (highlight) Color(0xFFFEF08A) else Color.White
-        )
-    }
-}
-
-@Composable
 private fun DdlTaskCard(
     task: DdlTaskEntity,
     platform: PlatformConfigEntity?,
-    nowMillis: Long,
-    tapDirectJump: Boolean,
     onCardClick: () -> Unit,
-    onEditDetail: () -> Unit,
     onJump: () -> Unit,
-    onSyncCalendar: () -> Unit,
     onToggleDone: () -> Unit
 ) {
     val isCompleted = task.status == TaskStatus.COMPLETED
-    val urgency = CountdownFormatter.urgencyLevel(task.deadlineEpochMillis, nowMillis)
+    val urgency = CountdownFormatter.urgencyLevel(task.deadlineEpochMillis, System.currentTimeMillis())
     val accentColor = if (isCompleted) Color(0xFF94A3B8) else urgency.color
-    val jumpTag = SourceJumpRouter.shortJumpLabel(task, platform)
     val platformIcon = when (platform?.type ?: task.sourcePlatformType) {
         PlatformType.WEBSITE -> Icons.Rounded.Language
         PlatformType.MINI_PROGRAM -> Icons.Rounded.Widgets
@@ -974,20 +656,12 @@ private fun DdlTaskCard(
                         }
                     }
 
-                    Text(
-                        text = if (isCompleted) "已完成" else CountdownFormatter.formatRemainingShort(task.deadlineEpochMillis, nowMillis),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = accentColor,
-                        fontWeight = FontWeight.Bold
-                    )
+                    if (isCompleted) {
+                        Text("已完成", style = MaterialTheme.typography.labelLarge, color = accentColor, fontWeight = FontWeight.Bold)
+                    } else {
+                        LiveTaskCountdownBadge(task.deadlineEpochMillis, accentColor)
+                    }
                 }
-
-                Text(
-                    text = task.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -995,7 +669,7 @@ private fun DdlTaskCard(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Rounded.Schedule,
+                            imageVector = Icons.Rounded.Language,
                             contentDescription = null,
                             modifier = Modifier.size(14.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1026,82 +700,17 @@ private fun DdlTaskCard(
                     }
                 }
 
-                if (task.submissionRequirement.isNotBlank() || task.locationOrPlatform.isNotBlank()) {
-                    val info = listOf(task.locationOrPlatform, task.submissionRequirement)
-                        .filter { it.isNotBlank() }
-                        .joinToString(" · ")
-                    Text(
-                        text = info,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        if (task.strongReminderEnabled && !isCompleted) {
-                            Icon(
-                                imageVector = Icons.Rounded.NotificationsActive,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = Color(0xFFEA580C)
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = if (tapDirectJump) "点卡片$jumpTag" else "临期强提醒",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFEA580C),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        } else if (!isCompleted && tapDirectJump) {
-                            Text(
-                                text = "点卡片$jumpTag",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                    Spacer(Modifier.weight(1f))
 
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
-                            onClick = onEditDetail,
-                            modifier = Modifier.size(30.dp)
-                        ) {
-                            Icon(
-                                Icons.Rounded.Edit,
-                                contentDescription = "编辑详情",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                        if (!isCompleted) {
-                            IconButton(
-                                onClick = onSyncCalendar,
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.CalendarMonth,
-                                    contentDescription = "同步到系统日历",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                            }
-                        }
                         AssistChip(
                             onClick = onJump,
                             label = { Text("去作业页", style = MaterialTheme.typography.labelSmall) },
@@ -1123,7 +732,7 @@ private fun DdlTaskCard(
                             },
                             leadingIcon = {
                                 Icon(
-                                    if (isCompleted) Icons.Rounded.Replay else Icons.Rounded.CheckCircle,
+                                    Icons.Rounded.CheckCircle,
                                     contentDescription = null,
                                     modifier = Modifier.size(15.dp)
                                 )
@@ -1134,6 +743,25 @@ private fun DdlTaskCard(
             }
         }
     }
+}
+
+@Composable
+private fun LiveTaskCountdownBadge(deadlineAt: Long, color: Color) {
+    var nowMillis by remember(deadlineAt) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(deadlineAt) {
+        while (true) {
+            val now = System.currentTimeMillis()
+            nowMillis = now
+            val delayMillis = CountdownFormatter.nextRefreshDelayMillis(deadlineAt, now) ?: break
+            delay(delayMillis)
+        }
+    }
+    Text(
+        text = CountdownFormatter.formatLiveCountdown(deadlineAt, nowMillis),
+        style = MaterialTheme.typography.labelLarge,
+        color = color,
+        fontWeight = FontWeight.Bold
+    )
 }
 
 @Composable
@@ -1168,13 +796,13 @@ private fun EmptyDashboardPlaceholder(
             }
             Text("当前筛选下暂无 DDL", style = MaterialTheme.typography.titleMedium)
             Text(
-                "可以复制微信/QQ 课程群通知用 AI 一键解析，或手动添加学习通、网页与小程序任务。",
+                "添加任务，或开启通知捕获自动发现新的截止时间。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = onPasteParse) {
-                    Text("AI 粘贴识别")
+                    Text("快速解析消息")
                 }
                 OutlinedButton(onClick = onManualAdd) {
                     Text("手动新建")
@@ -1297,7 +925,7 @@ private fun QuickAddTaskDialog(
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Rounded.Schedule, contentDescription = null)
+                    Icon(Icons.Rounded.Language, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("截止：${CountdownFormatter.formatDeadlineFull(deadlineMillis)}")
                 }

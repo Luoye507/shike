@@ -21,6 +21,7 @@ class DdlRadarApplication : Application() {
         container.notificationHelper.ensureChannelsCreated()
         WidgetRefresher.schedulePeriodicRefresh(this)
         appScope.launch {
+            container.settingsRepository.clearLegacyAiSettings()
             container.platformRepository.ensureSeeded()
             container.reminderScheduler.rescheduleAllActiveAlarms()
         }

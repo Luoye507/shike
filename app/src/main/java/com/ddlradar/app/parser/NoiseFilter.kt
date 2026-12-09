@@ -15,7 +15,7 @@ object NoiseFilter {
     private val TASK_KEYWORDS = listOf(
         "作业", "实验", "实验报告", "报告", "论文", "签到", "考勤", "测验", "小测",
         "考试", "期中", "期末", "补考", "缓考", "答辩", "选课", "退课", "评教",
-        "提交", "上交", "补交", "汇报", "展示", "ppt", "pre", "问卷", "打卡",
+        "提交", "上交", "补交", "汇报", "展示", "ppt", "pre", "问卷", "打卡", "填写", "表单", "收集表",
         "接龙", "预习", "复习", "ddl", "截止", "期限", "到期", "实训", "课设",
         "课程设计", "开题", "结课", "查重", "报名", "抢课", "竞赛", "大作业",
         "习题", "周报", "读书笔记", "讨论题", "章节测验", "互评", "慕课", "刷课"
@@ -50,8 +50,17 @@ object NoiseFilter {
             return NoiseFilterResult(false, -5, "命中验证码/媒体占位/闲聊黑名单")
         }
 
+        if (Regex("""(无需|不用|不必|不要|取消)(?:再)?(?:提交|上交|填写|签到|打卡|作业|考试|测验)""")
+                .containsMatchIn(contentOnly)) {
+            return NoiseFilterResult(false, -3, "通知明确取消或无需执行任务，请人工核对已有任务")
+        }
+
         val lower = rawCombined.lowercase()
-        val matchedTasks = TASK_KEYWORDS.filter { lower.contains(it) }.distinct()
+        val matchedTasks = TASK_KEYWORDS.filter { keyword ->
+            if (keyword.all { it.code < 128 }) {
+                Regex("(?<![a-z0-9_])${Regex.escape(keyword)}(?![a-z0-9_])").containsMatchIn(lower)
+            } else lower.contains(keyword)
+        }.distinct()
         val matchedTimes = TIME_PATTERNS
             .mapNotNull { it.find(rawCombined)?.value }
             .distinct()

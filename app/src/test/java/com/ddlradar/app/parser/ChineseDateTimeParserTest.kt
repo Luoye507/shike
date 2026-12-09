@@ -75,6 +75,37 @@ class ChineseDateTimeParserTest {
     }
 
     @Test
+    fun parsesWeekdayBeforeAndDeadlineAfterExpression() {
+        val before = ChineseDateTimeParser.parse("本周五前交实验报告", refMillis, zone)
+        assertNotNull(before)
+        assertEquals(LocalDateTime.of(2026, 12, 4, 23, 59), toLocal(before!!.epochMillis))
+
+        val after = ChineseDateTimeParser.parse("12月12日截止", refMillis, zone)
+        assertNotNull(after)
+        assertEquals(LocalDateTime.of(2026, 12, 12, 23, 59), toLocal(after!!.epochMillis))
+    }
+
+    @Test
+    fun extensionWinsAndDateDoesNotPickPublicationClock() {
+        val extension = ChineseDateTimeParser.parse("原截止12月8日23:59，延期至12月12日", refMillis, zone)
+        assertNotNull(extension)
+        assertEquals(LocalDateTime.of(2026, 12, 12, 23, 59), toLocal(extension!!.epochMillis))
+
+        val publication = ChineseDateTimeParser.parse("12月6日发布，请12月12日截止", refMillis, zone)
+        assertNotNull(publication)
+        assertEquals(LocalDateTime.of(2026, 12, 12, 23, 59), toLocal(publication!!.epochMillis))
+    }
+
+    @Test
+    fun parsesEndOfMonthAndRejectsInvalidDatesAndClockFragments() {
+        val end = ChineseDateTimeParser.parse("月底前提交", refMillis, zone)
+        assertNotNull(end)
+        assertEquals(LocalDateTime.of(2026, 12, 31, 23, 59), toLocal(end!!.epochMillis))
+        assertNull(ChineseDateTimeParser.parse("2026年2月30日截止", refMillis, zone))
+        assertNull(ChineseDateTimeParser.parse("课程编号2301实验", refMillis, zone))
+    }
+
+    @Test
     fun returnsNullWhenNoTemporalExpressionPresent() {
         val result = ChineseDateTimeParser.parse("大家记得带实验指导书去机房", refMillis, zone)
         assertNull(result)

@@ -14,7 +14,6 @@ data class IncomingMessage(
     val notificationKey: String = "",
     val forcedPlatformId: Long? = null,
     val isManualInput: Boolean = false,
-    val imageBase64DataUrl: String? = null,
     val extraDeepLink: String = ""
 ) {
     fun combinedText(): String = listOf(title.trim(), content.trim())
@@ -63,26 +62,6 @@ data class LocalParseResult(
     val matchedPlatformOverride: MatchedPlatform? = null
 )
 
-data class AiParseResult(
-    val isDdl: Boolean,
-    val courseName: String = "",
-    val title: String = "",
-    val taskType: TaskType = TaskType.OTHER,
-    val deadlineIso: String? = null,
-    val locationOrPlatform: String = "",
-    val submissionRequirement: String = "",
-    val extractedUrl: String = "",
-    val confidence: Float = 0.85f,
-    val needsReview: Boolean = false,
-    val reasoning: String = ""
-)
-
-data class AiBatchParseResult(
-    val isDdl: Boolean,
-    val tasks: List<AiParseResult> = emptyList(),
-    val reasoning: String = ""
-)
-
 data class ParsedTaskCandidate(
     val task: DdlTaskEntity,
     val isExtensionUpdate: Boolean,
@@ -96,7 +75,6 @@ sealed interface ExtractionOutcome {
     }
 
     data class RejectedByNoise(val reason: String) : ExtractionOutcome
-    data class RejectedByAi(val reason: String) : ExtractionOutcome
     data class Failed(
         val reason: String,
         val fallbackCandidates: List<ParsedTaskCandidate> = emptyList()
