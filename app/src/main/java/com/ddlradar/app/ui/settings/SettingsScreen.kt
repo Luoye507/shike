@@ -1,12 +1,10 @@
 package com.ddlradar.app.ui.settings
 
 import android.Manifest
-import android.content.Intent
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,28 +16,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -51,13 +46,12 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,45 +62,34 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.ddlradar.app.BuildConfig
 import com.ddlradar.app.data.backup.BackupManager
-import com.ddlradar.app.data.model.LogDecision
+import com.ddlradar.app.data.db.PlatformConfigEntity
 import com.ddlradar.app.data.model.PlatformType
 import com.ddlradar.app.data.prefs.AppSettings
-import com.ddlradar.app.data.prefs.ReminderSettings
-import com.ddlradar.app.data.prefs.SettingsRepository
-import com.ddlradar.app.data.prefs.UpdateConfig
-import com.ddlradar.app.data.prefs.UpdateSourceMode
 import com.ddlradar.app.di.AppContainer
-import com.ddlradar.app.parser.ExtractionOutcome
 import com.ddlradar.app.parser.IncomingMessage
 import com.ddlradar.app.reminder.DailyDigestScheduler
-import com.ddlradar.app.reminder.NotificationHelper
 import com.ddlradar.app.reminder.PermissionHelper
-import com.ddlradar.app.ui.common.AppUpdateDialog
-import com.ddlradar.app.ui.common.CountdownFormatter
+import com.ddlradar.app.ui.common.ExpandableSection
 import com.ddlradar.app.ui.common.NotificationOnboardingDialog
-import com.ddlradar.app.update.UpdateCheckResult
-import com.ddlradar.app.update.UpdateReleaseInfo
 import com.ddlradar.app.widget.WidgetRefresher
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     container: AppContainer,
+    settings: AppSettings,
+    platforms: List<PlatformConfigEntity>,
     onOpenPlatformManager: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-
-    val settings by container.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
-    val platforms by container.platformRepository.observeAll().collectAsState(initial = emptyList())
 
     // Permission states refreshed on resume
     var permTick by remember { mutableIntStateOf(0) }
@@ -123,29 +106,6 @@ fun SettingsScreen(
     ) { permTick++ }
 
     var backupStatusText by remember { mutableStateOf<String?>(null) }
-
-    // Editable OTA Update form state
-    var updateFormInit by remember { mutableStateOf(false) }
-    var updateSourceMode by remember { mutableStateOf(settings.updateConfig.sourceMode) }
-    var updateCustomUrl by remember { mutableStateOf(settings.updateConfig.customManifestUrl) }
-    var updateGithubRepo by remember { mutableStateOf(settings.updateConfig.githubRepo) }
-    var updateGithubMirror by remember { mutableStateOf(settings.updateConfig.githubMirrorPrefix) }
-    var updateAutoCheck by remember { mutableStateOf(settings.updateConfig.autoCheckOnStart) }
-    var isCheckingUpdate by remember { mutableStateOf(false) }
-    var updateStatusText by remember { mutableStateOf<String?>(null) }
-    var pendingUpdateRelease by remember { mutableStateOf<UpdateReleaseInfo?>(null) }
-    var showUpdateFormatHelp by remember { mutableStateOf(false) }
-
-    LaunchedEffect(settings.updateConfig) {
-        if (!updateFormInit) {
-            updateSourceMode = settings.updateConfig.sourceMode
-            updateCustomUrl = settings.updateConfig.customManifestUrl
-            updateGithubRepo = settings.updateConfig.githubRepo
-            updateGithubMirror = settings.updateConfig.githubMirrorPrefix
-            updateAutoCheck = settings.updateConfig.autoCheckOnStart
-            updateFormInit = true
-        }
-    }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -205,12 +165,8 @@ fun SettingsScreen(
     val fullScreenGranted = remember(permTick) { PermissionHelper.canUseFullScreenIntent(context) }
     val batteryIgnored = remember(permTick) { PermissionHelper.isIgnoringBatteryOptimizations(context) }
 
-    var chatWhitelist by remember { mutableStateOf(settings.chatWhitelistKeywords) }
+    var chatWhitelist by rememberSaveable(settings.chatWhitelistKeywords) { mutableStateOf(settings.chatWhitelistKeywords) }
     var showGuideDialog by remember { mutableStateOf(false) }
-
-    LaunchedEffect(settings.chatWhitelistKeywords) {
-        chatWhitelist = settings.chatWhitelistKeywords
-    }
 
     val appCount = platforms.count { it.type == PlatformType.NATIVE_APP && it.isEnabled }
     val webCount = platforms.count { it.type == PlatformType.WEBSITE && it.isEnabled }
@@ -223,16 +179,7 @@ fun SettingsScreen(
                     containerColor = MaterialTheme.colorScheme.background,
                     scrolledContainerColor = MaterialTheme.colorScheme.surface
                 ),
-                title = {
-                    Column {
-                        Text("设置与防漏自检", fontWeight = FontWeight.Bold)
-                        Text(
-                            text = "权限状态、提醒策略、本地备份与在线更新",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                title = { Text("设置") }
             )
         }
     ) { innerPadding ->
@@ -244,10 +191,9 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. Permission & Keep-alive self-check
-            SettingsSectionCard(title = "通知自动捕获与平台白名单") {
+            ExpandableSection("通知与权限", "自动捕获、精确闹钟和权限检查", Icons.Rounded.NotificationsActive) {
                 PermissionRow(
-                    title = "系统通知监听权（核心）",
+                    title = "读取通知",
                     desc = "用于自动读取学习通/雨课堂/微信/QQ 通知并保留一键跳转",
                     granted = listenerGranted,
                     onFix = { context.startActivity(PermissionHelper.notificationListenerSettingsIntent()) }
@@ -268,7 +214,7 @@ fun SettingsScreen(
                 HorizontalDivider()
                 PermissionRow(
                     title = "精确闹钟权限",
-                    desc = "穿透 Doze 省电模式，确保临期强提醒准点触发",
+                    desc = "允许系统按指定时间触发提醒",
                     granted = exactAlarmGranted,
                     onFix = { context.startActivity(PermissionHelper.exactAlarmSettingsIntent(context)) }
                 )
@@ -281,7 +227,7 @@ fun SettingsScreen(
                 )
                 HorizontalDivider()
                 PermissionRow(
-                    title = "忽略电池优化（国产机推荐）",
+                    title = "忽略电池优化",
                     desc = "防止后台被系统清理导致通知监听中断",
                     granted = batteryIgnored,
                     onFix = {
@@ -293,7 +239,7 @@ fun SettingsScreen(
                     onClick = { showGuideDialog = true },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("查看「开启常用平台系统通知」完整指引（学习通/雨课堂/微信/QQ 等）")
+                    Text("查看通知设置指引")
                 }
                 OutlinedButton(
                     onClick = {
@@ -307,51 +253,26 @@ fun SettingsScreen(
                                 postedAtMillis = now,
                                 isManualInput = false
                             )
-                            val outcome = container.extractionPipeline.extract(
-                                message = sampleMessage,
-                                platforms = container.platformRepository.getAll(),
-                                settings = container.settingsRepository.getSettingsSnapshot()
-                            )
-                            when (outcome) {
-                                is ExtractionOutcome.Success -> {
-                                    val candidate = outcome.candidates.first()
-                                    val (taskId, decision) = container.taskRepository.upsertCapturedTask(
-                                        candidate.task,
-                                        candidate.isExtensionUpdate
-                                    )
-                                    val persisted = container.taskRepository.getTaskById(taskId)
-                                    if (persisted != null && settings.reminderSettings.notifyOnAutoCapture) {
-                                        container.notificationHelper.showAutoCapturedNotification(
-                                            persisted,
-                                            decision == LogDecision.UPDATED
-                                        )
-                                    }
-                                    val msg = if (decision == LogDecision.DUPLICATE) {
-                                        "模拟测试完成：看板已存在相同测试作业（已自动防抖去重）"
-                                    } else {
-                                        "模拟捕获成功！已入库「${candidate.task.courseName} · ${candidate.task.title}」，可回看板查看"
-                                    }
-                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                }
-                                is ExtractionOutcome.RejectedByNoise -> Toast.makeText(context, "模拟消息被拦截：${outcome.reason}", Toast.LENGTH_SHORT).show()
-                                is ExtractionOutcome.Failed -> Toast.makeText(context, "模拟解析失败：${outcome.reason}", Toast.LENGTH_SHORT).show()
-                            }
+                            val result = container.capture.receive(sampleMessage)
+                            Toast.makeText(context, result, Toast.LENGTH_LONG).show()
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("模拟捕获一条作业通知（一键验证全链路）")
+                    Text("模拟捕获作业通知")
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            }
+
+            ExpandableSection("平台管理", "已启用 ${appCount + webCount + miniCount} 个平台 · 课程群白名单", Icons.Rounded.Apps) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("管理内置与自定义平台", style = MaterialTheme.typography.titleSmall)
+                        Text("已启用平台", style = MaterialTheme.typography.titleSmall)
                         Text(
                             "已启用：$appCount 个 App · $webCount 个网页 · $miniCount 个小程序",
                             style = MaterialTheme.typography.bodySmall,
@@ -369,7 +290,7 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = chatWhitelist,
                     onValueChange = { chatWhitelist = it },
-                    label = { Text("微信/QQ 课程群白名单关键词（逗号分隔）") },
+                    label = { Text("课程群关键词（逗号分隔）") },
                     supportingText = { Text("包含这些词的群聊/通知优先放行，其余私聊直接本地拦截") },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -385,7 +306,7 @@ fun SettingsScreen(
                             }
                         }
                     ) {
-                        Text("保存白名单关键词")
+                        Text("保存关键词")
                     }
                     TextButton(
                         onClick = {
@@ -400,140 +321,10 @@ fun SettingsScreen(
                     }
                 }
             }
-            }
 
-            // 2. Reminder Defaults & Desktop Widgets
-            SettingsSectionCard(title = "提醒时间与强提醒") {
-                val reminder = settings.reminderSettings
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("全局开启临期全屏强提醒", style = MaterialTheme.typography.bodyMedium)
-                    Switch(
-                        checked = reminder.globalStrongReminderEnabled,
-                        onCheckedChange = { enabled ->
-                            scope.launch {
-                                container.settingsRepository.saveReminderSettings(
-                                    reminder.copy(globalStrongReminderEnabled = enabled)
-                                )
-                                val count = container.reminderScheduler.rebuildAllActiveTaskAlarms()
-                                if (count > 0) {
-                                    Toast.makeText(context, "已同步重排 $count 条待办提醒", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("自动捕获新 DDL 时发出静默提示", style = MaterialTheme.typography.bodyMedium)
-                    Switch(
-                        checked = reminder.notifyOnAutoCapture,
-                        onCheckedChange = { enabled ->
-                            scope.launch {
-                                container.settingsRepository.saveReminderSettings(
-                                    reminder.copy(notifyOnAutoCapture = enabled)
-                                )
-                            }
-                        }
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("点击任务卡片直接跳转作业页", style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            "开启后点看板卡片与桌面小组件即直达作业页；点卡片编辑图标可进详情",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = settings.tapCardDirectJump,
-                        onCheckedChange = { enabled ->
-                            scope.launch {
-                                container.settingsRepository.setTapCardDirectJump(enabled)
-                            }
-                        }
-                    )
-                }
-
-                Text("默认多阶段提醒节点", style = MaterialTheme.typography.labelMedium)
-                val allCandidateOffsets = listOf(2880, 1440, 720, 360, 120, 60, 30)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    allCandidateOffsets.forEach { offset ->
-                        val selected = offset in reminder.defaultOffsetsMinutes
-                        FilterChip(
-                            selected = selected,
-                            onClick = {
-                                val next = if (selected) {
-                                    (reminder.defaultOffsetsMinutes - offset).ifEmpty { listOf(60) }
-                                } else {
-                                    (reminder.defaultOffsetsMinutes + offset).sortedDescending()
-                                }
-                                scope.launch {
-                                    container.settingsRepository.saveReminderSettings(
-                                        ReminderSettings(
-                                            defaultOffsetsMinutes = next,
-                                            strongReminderThresholdMinutes = reminder.strongReminderThresholdMinutes,
-                                            globalStrongReminderEnabled = reminder.globalStrongReminderEnabled,
-                                            notifyOnAutoCapture = reminder.notifyOnAutoCapture
-                                        )
-                                    )
-                                    val count = container.reminderScheduler.rebuildAllActiveTaskAlarms()
-                                    if (count > 0) {
-                                        Toast.makeText(context, "已按新节点重排 $count 条待办闹钟", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
-                            label = { Text(CountdownFormatter.formatOffsetLabel(offset)) }
-                        )
-                    }
-                }
-
-                Text(
-                    "强提醒升级阈值：距截止 ≤ ${CountdownFormatter.formatOffsetLabel(reminder.strongReminderThresholdMinutes).removePrefix("提前 ")} 内的节点自动升级为全屏闹钟强提醒",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(30, 60, 120, 360).forEach { threshold ->
-                        FilterChip(
-                            selected = reminder.strongReminderThresholdMinutes == threshold,
-                            onClick = {
-                                scope.launch {
-                                    container.settingsRepository.saveReminderSettings(
-                                        reminder.copy(strongReminderThresholdMinutes = threshold)
-                                    )
-                                    val count = container.reminderScheduler.rebuildAllActiveTaskAlarms()
-                                    if (count > 0) {
-                                        Toast.makeText(context, "已按新阈值重排 $count 条待办闹钟", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
-                            label = { Text("≤ ${CountdownFormatter.formatOffsetLabel(threshold).removePrefix("提前 ")}") }
-                        )
-                    }
-                }
-
-                HorizontalDivider()
-
+            ReminderOptions(container, settings)
+            ExpandableSection("每日早报", if (settings.dailyDigestEnabled) "每天 ${settings.dailyDigestHour}:00" else "已关闭",
+                Icons.Rounded.Newspaper) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -596,13 +387,12 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Rounded.Alarm, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("立即预览今日早报通知")
+                        Text("预览今日早报")
                     }
                 }
+            }
 
-                HorizontalDivider()
-
-                Text("桌面小组件指引", style = MaterialTheme.typography.titleSmall)
+            ExpandableSection("桌面小组件", "添加指引和手动刷新", Icons.Rounded.Widgets) {
                 Text(
                     "长按手机桌面空白处 → 添加小组件 → 搜索「拾刻」，可添加 4×2 倒计时看板或 2×2 最急任务聚焦小组件。",
                     style = MaterialTheme.typography.bodySmall,
@@ -618,12 +408,11 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("立即刷新桌面小组件")
+                    Text("刷新小组件")
                 }
             }
 
-            // 3. Local JSON Backup & Restore
-            SettingsSectionCard(title = "本地数据备份与换机恢复") {
+            ExpandableSection("备份与恢复", "导出或导入本地 JSON 文件", Icons.Rounded.Backup) {
                 Text(
                     "导出/导入你的自定义网页、小程序平台、全部 DDL 任务与提醒偏好。",
                     style = MaterialTheme.typography.bodySmall,
@@ -642,7 +431,7 @@ fun SettingsScreen(
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("导出 JSON 备份")
+                        Text("导出备份")
                     }
                     OutlinedButton(
                         onClick = {
@@ -664,218 +453,8 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. In-App OTA Online Update
-            SettingsSectionCard(title = "应用在线更新（当前 v${BuildConfig.VERSION_NAME}）") {
-                Text(
-                    "支持 GitHub Releases 或自定义 JSON / 电脑局域网直连更新，应用内进度条下载并校验 SHA-256 后自动调起系统安装。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    UpdateSourceMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = updateSourceMode == mode,
-                            onClick = { updateSourceMode = mode },
-                            label = { Text(mode.label) }
-                        )
-                    }
-                }
-
-                if (updateSourceMode == UpdateSourceMode.CUSTOM_JSON) {
-                    OutlinedTextField(
-                        value = updateCustomUrl,
-                        onValueChange = { updateCustomUrl = it },
-                        label = { Text("更新清单 URL（update.json）") },
-                        placeholder = { Text("如 http://192.168.1.5:8765/update.json 或 https://.../update.json") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else {
-                    OutlinedTextField(
-                        value = updateGithubRepo,
-                        onValueChange = { updateGithubRepo = it },
-                        label = { Text("GitHub 仓库（默认已绑定 Luoye507/shike）") },
-                        placeholder = { Text("如 Luoye507/shike") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = updateGithubMirror,
-                        onValueChange = { updateGithubMirror = it },
-                        label = { Text("下载加速代理前缀（选填，国内网络推荐）") },
-                        placeholder = { Text("如 https://ghfast.top/ 或留空直连 GitHub") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(
-                            "直连 GitHub" to "",
-                            "加速 ghfast.top" to "https://ghfast.top/",
-                            "加速 gh-proxy.com" to "https://gh-proxy.com/"
-                        ).forEach { (label, prefix) ->
-                            FilterChip(
-                                selected = updateGithubMirror.trim().trimEnd('/') == prefix.trimEnd('/'),
-                                onClick = { updateGithubMirror = prefix },
-                                label = { Text(label) }
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("启动 App 时自动静默检查更新", style = MaterialTheme.typography.bodyMedium)
-                    Switch(
-                        checked = updateAutoCheck,
-                        onCheckedChange = { enabled ->
-                            updateAutoCheck = enabled
-                            scope.launch {
-                                container.settingsRepository.saveUpdateConfig(
-                                    UpdateConfig(
-                                        sourceMode = updateSourceMode,
-                                        customManifestUrl = updateCustomUrl.trim(),
-                                        githubRepo = updateGithubRepo.trim(),
-                                        githubMirrorPrefix = updateGithubMirror.trim(),
-                                        autoCheckOnStart = enabled,
-                                        ignoredVersionCode = settings.updateConfig.ignoredVersionCode
-                                    )
-                                )
-                            }
-                        }
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            scope.launch {
-                                container.settingsRepository.saveUpdateConfig(
-                                    UpdateConfig(
-                                        sourceMode = updateSourceMode,
-                                        customManifestUrl = updateCustomUrl.trim(),
-                                        githubRepo = updateGithubRepo.trim(),
-                                        githubMirrorPrefix = updateGithubMirror.trim(),
-                                        autoCheckOnStart = updateAutoCheck,
-                                        ignoredVersionCode = 0
-                                    )
-                                )
-                                Toast.makeText(context, "更新源配置已保存", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("保存配置")
-                    }
-
-                    Button(
-                        enabled = !isCheckingUpdate,
-                        onClick = {
-                            scope.launch {
-                                isCheckingUpdate = true
-                                updateStatusText = null
-                                val cfg = UpdateConfig(
-                                    sourceMode = updateSourceMode,
-                                    customManifestUrl = updateCustomUrl.trim(),
-                                    githubRepo = updateGithubRepo.trim(),
-                                    githubMirrorPrefix = updateGithubMirror.trim(),
-                                    autoCheckOnStart = updateAutoCheck,
-                                    ignoredVersionCode = 0
-                                )
-                                container.settingsRepository.saveUpdateConfig(cfg)
-                                when (val res = container.appUpdateManager.checkForUpdate(cfg)) {
-                                    is UpdateCheckResult.Available -> {
-                                        updateStatusText = "发现新版本 v${res.release.versionName}！"
-                                        pendingUpdateRelease = res.release
-                                    }
-                                    is UpdateCheckResult.UpToDate -> {
-                                        updateStatusText = "当前已是最新版本（v${res.currentVersionName} · Build ${res.currentVersionCode}）"
-                                        Toast.makeText(context, "当前已是最新版本", Toast.LENGTH_SHORT).show()
-                                    }
-                                    is UpdateCheckResult.NotConfigured -> {
-                                        updateStatusText = "请先填写 update.json 地址或 GitHub 仓库后再检查更新"
-                                    }
-                                    is UpdateCheckResult.Error -> {
-                                        updateStatusText = "检查失败：${res.message}"
-                                    }
-                                }
-                                isCheckingUpdate = false
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        if (isCheckingUpdate) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                        } else {
-                            Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("立即检查更新")
-                    }
-                }
-
-                if (updateStatusText != null) {
-                    Text(
-                        text = updateStatusText!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (updateStatusText!!.startsWith("检查失败") || updateStatusText!!.startsWith("请先")) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            Color(0xFF059669)
-                        }
-                    )
-                }
-
-                TextButton(
-                    onClick = { showUpdateFormatHelp = !showUpdateFormatHelp }
-                ) {
-                    Text(if (showUpdateFormatHelp) "收起更新源格式与局域网推送说明" else "查看 update.json 格式 / 电脑局域网直连更新说明")
-                }
-
-                if (showUpdateFormatHelp) {
-                    Text(
-                        text = """
-                            1. 电脑局域网免数据线更新：每次打包都会在 outputs/apk/debug/ 自动生成 update.json 与 APK；在电脑运行 scripts/serve-ota.ps1，把输出的 http://电脑IP:8765/update.json 填入上方即可一键 Wi-Fi 更新。
-                            2. 云端静态托管（Gitee/Cloudflare Pages/OSS）：把 update.json 和对应 APK 放在同一目录，apkUrl 支持直接写相对文件名（如 "shike-v1.6.0.apk"）。
-                            3. GitHub Releases：只需新建 Release 并上传 .apk 附件（Tag 如 v1.6.0），即可自动识别更新。
-                        """.trimIndent(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+            UpdateSettings(container, settings.updateConfig)
         }
-    }
-
-    pendingUpdateRelease?.let { release ->
-        AppUpdateDialog(
-            release = release,
-            updateManager = container.appUpdateManager,
-            onDismiss = { pendingUpdateRelease = null },
-            onSkipVersion = { versionCode ->
-                scope.launch {
-                    container.settingsRepository.setIgnoredUpdateVersion(versionCode)
-                }
-            }
-        )
     }
 
     if (showGuideDialog) {
@@ -894,26 +473,6 @@ fun SettingsScreen(
     }
 }
 
-@Composable
-private fun SettingsSectionCard(
-    title: String,
-    content: @Composable () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            content()
-        }
-    }
-}
 
 @Composable
 private fun PermissionRow(

@@ -24,13 +24,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
@@ -57,25 +57,26 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ddlradar.app.data.db.PlatformConfigEntity
 import com.ddlradar.app.data.model.MiniProgramHost
 import com.ddlradar.app.data.model.PlatformType
-import com.ddlradar.app.di.AppContainer
+import com.ddlradar.app.data.repository.PlatformRepository
 import com.ddlradar.app.reminder.PermissionHelper
 import com.ddlradar.app.service.SourceJumpRouter
+import com.ddlradar.app.ui.common.ConfirmAction
+import com.ddlradar.app.ui.common.Reveal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,14 +89,15 @@ private data class InstalledAppInfo(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlatformManagerScreen(
-    container: AppContainer,
+    repository: PlatformRepository,
+    allPlatforms: List<PlatformConfigEntity>,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val allPlatforms by container.platformRepository.observeAll().collectAsState(initial = emptyList())
+    var deleting by remember { mutableStateOf<PlatformConfigEntity?>(null) }
 
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val tabs = listOf(PlatformType.NATIVE_APP, PlatformType.WEBSITE, PlatformType.MINI_PROGRAM)
     val currentType = tabs[selectedTab]
 
@@ -113,16 +115,7 @@ fun PlatformManagerScreen(
                     containerColor = MaterialTheme.colorScheme.background,
                     scrolledContainerColor = MaterialTheme.colorScheme.surface
                 ),
-                title = {
-                    Column {
-                        Text("自定义平台管理", fontWeight = FontWeight.Bold)
-                        Text(
-                            "支持自由添加原生 App、高校网页与微信/支付宝/QQ 小程序",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
+                title = { Text("平台管理") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
@@ -166,34 +159,21 @@ fun PlatformManagerScreen(
             ) {
                 item {
                     val tip = when (currentType) {
-                        PlatformType.NATIVE_APP ->
-                            "勾选监听开关后，系统通知栏收到该 App 通知将自动解析；也可点右下角「+」添加学校自研 App、头歌、蓝墨云班课等任意应用。"
-                        PlatformType.WEBSITE ->
-                            "添加本校教务系统、PTA、Canvas、Moodle、洛谷等网页入口与关键词；群通知或粘贴文本命中关键词/域名时自动归类并支持一键浏览器直达。"
-                        PlatformType.MINI_PROGRAM ->
-                            "添加班级小管家、雨课堂小程序、校园微服务、问卷星等小程序；填了直达短链/Scheme 可直接唤起，未填时自动复制小程序名并拉起微信/支付宝/QQ。"
+                        PlatformType.NATIVE_APP -> "点开应用可设置通知监听，或测试跳转"
+                        PlatformType.WEBSITE -> "添加教务系统或课程网站，用关键词匹配通知"
+                        PlatformType.MINI_PROGRAM -> "填写短链可直接打开，留空则复制名称后搜索"
                     }
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
-                    ) {
-                        Text(
-                            text = tip,
-                            modifier = Modifier.padding(12.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                    }
+                    Text(tip, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
                 items(filtered, key = { it.id }) { platform ->
                     PlatformConfigCard(
                         platform = platform,
                         onToggleEnabled = { enabled ->
-                            scope.launch { container.platformRepository.setEnabled(platform, enabled) }
+                            scope.launch { repository.setEnabled(platform, enabled) }
                         },
                         onToggleListen = { listen ->
-                            scope.launch { container.platformRepository.setListenNotifications(platform, listen) }
+                            scope.launch { repository.setListenNotifications(platform, listen) }
                         },
                         onTestJump = {
                             SourceJumpRouter.jumpToPlatformHomework(context, platform, showToast = true)
@@ -209,17 +189,15 @@ fun PlatformManagerScreen(
                             editingPlatform = platform
                             showEditorDialog = true
                         },
-                        onDelete = {
-                            scope.launch {
-                                val deleted = container.platformRepository.deleteCustomPlatform(platform)
-                                if (deleted) {
-                                    Toast.makeText(context, "已删除「${platform.name}」", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
+                        onDelete = { deleting = platform }
                     )
                 }
             }
+        }
+    }
+    deleting?.let { platform ->
+        ConfirmAction("删除平台？", "将移除「${platform.name}」的配置，已保存的任务会保留。", "删除", { deleting = null }) {
+            scope.launch { repository.deleteCustomPlatform(platform) }
         }
     }
 
@@ -230,7 +208,7 @@ fun PlatformManagerScreen(
             onDismiss = { showEditorDialog = false },
             onSave = { updated ->
                 scope.launch {
-                    container.platformRepository.savePlatform(updated)
+                    repository.savePlatform(updated)
                     Toast.makeText(context, "已保存平台「${updated.name}」", Toast.LENGTH_SHORT).show()
                     showEditorDialog = false
                 }
@@ -249,6 +227,7 @@ private fun PlatformConfigCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val icon = when (platform.type) {
         PlatformType.NATIVE_APP -> Icons.Rounded.PhoneAndroid
         PlatformType.WEBSITE -> Icons.Rounded.Language
@@ -266,7 +245,7 @@ private fun PlatformConfigCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -314,57 +293,61 @@ private fun PlatformConfigCard(
                 Switch(checked = platform.isEnabled, onCheckedChange = onToggleEnabled)
             }
 
-            if (platform.matchKeywords.isNotBlank()) {
-                Text(
-                    text = "匹配关键词：${platform.matchKeywords}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Reveal(expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (platform.matchKeywords.isNotBlank()) {
+                        Text(
+                            text = "匹配关键词：${platform.matchKeywords}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
 
-            if (platform.type == PlatformType.NATIVE_APP && platform.isEnabled) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (platform.isChatApp) "监听通知（聊天群白名单防误报）" else "监听系统通知",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Switch(checked = platform.listenNotifications, onCheckedChange = onToggleListen)
-                }
-            }
+                    if (platform.type == PlatformType.NATIVE_APP && platform.isEnabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (platform.isChatApp) "监听群通知" else "监听系统通知",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Switch(checked = platform.listenNotifications, onCheckedChange = onToggleListen)
+                        }
+                    }
 
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (platform.type == PlatformType.NATIVE_APP && platform.packageName.isNotBlank()) {
-                    AssistChip(
-                        onClick = onOpenSystemNotification,
-                        label = { Text("开系统通知") },
-                        leadingIcon = { Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                    )
-                }
-                AssistChip(
-                    onClick = onTestJump,
-                    label = { Text("直达作业页") },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                )
-                AssistChip(
-                    onClick = onEdit,
-                    label = { Text("编辑") },
-                    leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                )
-                if (!platform.isBuiltIn) {
-                    AssistChip(
-                        onClick = onDelete,
-                        label = { Text("删除") },
-                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (platform.type == PlatformType.NATIVE_APP && platform.packageName.isNotBlank()) {
+                            AssistChip(
+                                onClick = onOpenSystemNotification,
+                                label = { Text("系统通知") },
+                                leadingIcon = { Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            )
+                        }
+                        AssistChip(
+                            onClick = onTestJump,
+                            label = { Text("测试跳转") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        )
+                        AssistChip(
+                            onClick = onEdit,
+                            label = { Text("编辑") },
+                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        )
+                        if (!platform.isBuiltIn) {
+                            AssistChip(
+                                onClick = onDelete,
+                                label = { Text("删除") },
+                                leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -531,7 +514,7 @@ private fun PlatformEditorDialog(
                 OutlinedTextField(
                     value = matchKeywords,
                     onValueChange = { matchKeywords = it },
-                    label = { Text("自动识别关键词（逗号分隔，用于从群消息/通知自动归类）") },
+                    label = { Text("匹配关键词（逗号分隔）") },
                     singleLine = false,
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth()
@@ -540,7 +523,11 @@ private fun PlatformEditorDialog(
         },
         confirmButton = {
             Button(
-                enabled = name.isNotBlank(),
+                enabled = name.isNotBlank() && when (type) {
+                    PlatformType.NATIVE_APP -> packageName.isNotBlank()
+                    PlatformType.WEBSITE -> targetUrlOrScheme.isNotBlank()
+                    PlatformType.MINI_PROGRAM -> true
+                },
                 onClick = {
                     val entity = (initialPlatform ?: PlatformConfigEntity(name = name.trim(), type = type)).copy(
                         name = name.trim(),

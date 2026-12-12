@@ -4,8 +4,8 @@ import com.ddlradar.app.data.db.DdlTaskEntity
 import com.ddlradar.app.data.model.TaskStatus
 
 internal enum class DashboardTabFilter(val label: String) {
-    ACTIVE("全部待办"),
-    URGENT_24H("24h 紧急"),
+    ACTIVE("待办"),
+    URGENT_24H("紧急"),
     COMPLETED("已完成")
 }
 
@@ -60,6 +60,7 @@ private fun matchesQuery(task: DdlTaskEntity, query: String): Boolean {
     val normalized = query.trim()
     return normalized.isEmpty() || task.courseName.contains(normalized, ignoreCase = true) ||
         task.title.contains(normalized, ignoreCase = true) ||
+        task.sourceChatName.contains(normalized, ignoreCase = true) ||
         task.sourcePlatformName.contains(normalized, ignoreCase = true) ||
         task.locationOrPlatform.contains(normalized, ignoreCase = true) ||
         task.submissionRequirement.contains(normalized, ignoreCase = true)

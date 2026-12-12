@@ -36,7 +36,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        parseIntent(intent)
+        if (savedInstanceState == null) parseIntent(intent)
 
         val container = (applicationContext as DdlRadarApplication).container
 

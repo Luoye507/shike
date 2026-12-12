@@ -54,9 +54,6 @@ interface DdlTaskDao {
     fun observeActive(): Flow<List<DdlTaskEntity>>
 
     @Query("SELECT * FROM ddl_tasks WHERE id = :id LIMIT 1")
-    fun observeById(id: Long): Flow<DdlTaskEntity?>
-
-    @Query("SELECT * FROM ddl_tasks WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): DdlTaskEntity?
 
     @Query("SELECT * FROM ddl_tasks ORDER BY deadlineEpochMillis ASC")

@@ -7,6 +7,8 @@ import com.ddlradar.app.data.db.RawNotificationLogDao
 import com.ddlradar.app.data.db.ReminderAlarmDao
 import com.ddlradar.app.data.model.LogDecision
 import com.ddlradar.app.data.repository.TaskRepository
+import com.ddlradar.app.data.repository.TaskSideEffects
+import com.ddlradar.app.parser.ParsedTaskCandidate
 import com.ddlradar.app.data.model.TaskStatus
 import com.ddlradar.app.data.prefs.AppSettings
 import com.ddlradar.app.data.backup.BackupManager
@@ -39,24 +41,31 @@ class LocalTaskLifecycleTest {
         }
         val repository = TaskRepository(dao,
             proxy<ReminderAlarmDao> { method, _ -> error("Unexpected alarm call: $method") },
-            proxy<RawNotificationLogDao> { method, _ -> error("Unexpected log call: $method") })
+            proxy<RawNotificationLogDao> { method, _ -> error("Unexpected log call: $method") },
+            object : TaskSideEffects {
+                override suspend fun syncAlarmsForTask(task: DdlTaskEntity) = Unit
+                override suspend fun cancelAlarmsForTask(taskId: Long) = Unit
+                override suspend fun refreshWidgets() = Unit
+            }) { block -> block() }
+        suspend fun capture(task: DdlTaskEntity, extension: Boolean) =
+            repository.saveCaptured(listOf(ParsedTaskCandidate(task, extension, "test"))).single()
         val outcome = HybridExtractionPipeline().extract(IncomingMessage(packageName = "com.tencent.mm", appLabel = "微信",
             title = "软件工程课程群 (3条新消息)", content = "《软件工程》实验报告明天23:59前提交",
             postedAtMillis = 1_797_350_400_000L), DefaultPlatformSeeder.defaultPlatforms(), AppSettings())
         assertTrue(outcome is ExtractionOutcome.Success)
         val candidate = (outcome as ExtractionOutcome.Success).candidate.task
-        assertEquals(LogDecision.CREATED, repository.upsertCapturedTask(candidate, false).second)
+        assertEquals(LogDecision.CREATED, capture(candidate, false).second)
         assertEquals("软件工程课程群", repository.getTaskById(1)!!.sourceChatName)
 
-        assertEquals(LogDecision.UPDATED, repository.upsertCapturedTask(candidate.copy(sourceChatName = "张老师"), false).second)
+        assertEquals(LogDecision.UPDATED, capture(candidate.copy(sourceChatName = "张老师"), false).second)
         assertEquals("张老师", repository.getTaskById(1)!!.sourceChatName)
-        repository.upsertCapturedTask(candidate.copy(sourceChatName = "", sourceNotificationKey = "new-key"), false)
+        capture(candidate.copy(sourceChatName = "", sourceNotificationKey = "new-key"), false)
         assertEquals("张老师", repository.getTaskById(1)!!.sourceChatName)
 
-        repository.upsertCapturedTask(candidate.copy(dedupFingerprint = "extension", sourceChatName = "",
+        capture(candidate.copy(dedupFingerprint = "extension", sourceChatName = "",
             deadlineEpochMillis = candidate.deadlineEpochMillis + 86_400_000), true)
         assertEquals("张老师", repository.getTaskById(1)!!.sourceChatName)
-        repository.upsertCapturedTask(candidate.copy(dedupFingerprint = "another-extension", sourceChatName = "实验课程群"), true)
+        capture(candidate.copy(dedupFingerprint = "another-extension", sourceChatName = "实验课程群"), true)
         assertEquals("实验课程群", repository.getTaskById(1)!!.sourceChatName)
     }
 

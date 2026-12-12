@@ -65,84 +65,32 @@ class HybridExtractionPipeline(
         settings: AppSettings,
         note: String = "本地规则引擎提取"
     ): ParsedTaskCandidate {
-        val hasDeadline = local.parsedDateTime != null
-        val deadlineMillis = local.parsedDateTime?.epochMillis
-            ?: defaultFallbackDeadline(message.postedAtMillis)
-        val confirmed = hasDeadline && local.confidence != ParseConfidence.LOW
-        val status = if (confirmed) TaskStatus.PENDING else TaskStatus.NEEDS_REVIEW
-
-        val task = assembleEntity(
-            message = message,
-            matched = matched,
-            courseName = local.courseName,
+        val platform = matched.platform
+        val deadline = local.parsedDateTime?.epochMillis ?: defaultFallbackDeadline(message.postedAtMillis)
+        val confirmed = local.parsedDateTime != null && local.confidence != ParseConfidence.LOW
+        val task = DdlTaskEntity(
+            platformId = platform?.id,
             title = local.title,
+            courseName = local.courseName,
             taskType = local.taskType,
-            deadlineMillis = deadlineMillis,
+            deadlineEpochMillis = deadline,
             isDeadlineConfirmed = confirmed,
             locationOrPlatform = local.locationOrPlatform,
             submissionRequirement = local.submissionRequirement,
-            sourceUrl = local.extractedUrl,
-            sourceChatName = sourceChatName,
-            parseSource = ParseSource.LOCAL_RULE,
-            confidence = local.confidence.score,
-            status = status,
-            strongReminderEnabled = settings.reminderSettings.globalStrongReminderEnabled
-        )
-        return ParsedTaskCandidate(
-            task = task,
-            isExtensionUpdate = local.isExtensionUpdate,
-            summaryNote = note
-        )
-    }
-
-    private fun assembleEntity(
-        message: IncomingMessage,
-        matched: MatchedPlatform,
-        courseName: String,
-        title: String,
-        taskType: com.ddlradar.app.data.model.TaskType,
-        deadlineMillis: Long,
-        isDeadlineConfirmed: Boolean,
-        locationOrPlatform: String,
-        submissionRequirement: String,
-        sourceUrl: String,
-        sourceChatName: String,
-        parseSource: ParseSource,
-        confidence: Float,
-        status: TaskStatus,
-        strongReminderEnabled: Boolean
-    ): DdlTaskEntity {
-        val platform = matched.platform
-        val platformType = platform?.type ?: PlatformType.NATIVE_APP
-        val platformName = platform?.name ?: message.appLabel.ifBlank { "文本识别" }
-        val hostPkg = platform?.effectiveHostPackage()?.ifBlank { message.packageName } ?: message.packageName
-        val miniHost = platform?.hostApp ?: MiniProgramHost.NONE
-        val dayBucket = Instant.ofEpochMilli(deadlineMillis).atZone(zoneId).toLocalDate().toString()
-        val fpInput = "${HashingUtils.normalizeForFingerprint(courseName)}|${HashingUtils.normalizeForFingerprint(title)}|$dayBucket"
-
-        return DdlTaskEntity(
-            platformId = platform?.id,
-            title = title,
-            courseName = courseName,
-            taskType = taskType,
-            deadlineEpochMillis = deadlineMillis,
-            isDeadlineConfirmed = isDeadlineConfirmed,
-            locationOrPlatform = locationOrPlatform,
-            submissionRequirement = submissionRequirement,
-            sourcePlatformName = platformName,
-            sourcePlatformType = platformType,
-            sourcePackageName = hostPkg,
-            sourceMiniProgramHost = miniHost,
+            sourcePlatformName = platform?.name ?: message.appLabel.ifBlank { "文本识别" },
+            sourcePlatformType = platform?.type ?: PlatformType.NATIVE_APP,
+            sourcePackageName = platform?.effectiveHostPackage()?.takeIf(String::isNotBlank) ?: message.packageName,
+            sourceMiniProgramHost = platform?.hostApp ?: MiniProgramHost.NONE,
             sourceNotificationKey = message.notificationKey,
             sourceChatName = sourceChatName,
-            sourceUrl = sourceUrl,
+            sourceUrl = local.extractedUrl,
             rawMessage = message.combinedText(),
-            parseSource = parseSource,
-            parseConfidence = confidence,
-            dedupFingerprint = HashingUtils.sha256(fpInput),
-            status = status,
-            strongReminderEnabled = strongReminderEnabled
+            parseSource = ParseSource.LOCAL_RULE,
+            parseConfidence = local.confidence.score,
+            status = if (confirmed) TaskStatus.PENDING else TaskStatus.NEEDS_REVIEW,
+            strongReminderEnabled = settings.reminderSettings.globalStrongReminderEnabled
         )
+        return ParsedTaskCandidate(task.withCaptureFingerprint(zoneId), local.isExtensionUpdate, note)
     }
 
     private fun defaultFallbackDeadline(referenceMillis: Long): Long {
@@ -151,4 +99,11 @@ class HybridExtractionPipeline(
             .toInstant().toEpochMilli()
     }
 
+}
+
+internal fun DdlTaskEntity.withCaptureFingerprint(zone: ZoneId = ZoneId.of("Asia/Shanghai")): DdlTaskEntity {
+    val day = Instant.ofEpochMilli(deadlineEpochMillis).atZone(zone).toLocalDate()
+    val course = HashingUtils.normalizeForFingerprint(courseName)
+    val name = HashingUtils.normalizeForFingerprint(title)
+    return copy(dedupFingerprint = HashingUtils.sha256("$course|$name|$day"))
 }

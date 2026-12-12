@@ -8,7 +8,13 @@ import com.ddlradar.app.data.db.ReminderAlarmDao
 import com.ddlradar.app.data.db.ReminderAlarmEntity
 import com.ddlradar.app.data.model.LogDecision
 import com.ddlradar.app.data.model.TaskStatus
+import com.ddlradar.app.parser.ParsedTaskCandidate
+import com.ddlradar.app.parser.withCaptureFingerprint
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 interface TaskSideEffects {
     suspend fun syncAlarmsForTask(task: DdlTaskEntity)
@@ -19,20 +25,15 @@ interface TaskSideEffects {
 class TaskRepository(
     private val taskDao: DdlTaskDao,
     private val alarmDao: ReminderAlarmDao,
-    private val logDao: RawNotificationLogDao
+    private val logDao: RawNotificationLogDao,
+    private val sideEffects: TaskSideEffects,
+    private val transaction: suspend (suspend () -> Unit) -> Unit
 ) {
-    @Volatile
-    private var sideEffects: TaskSideEffects? = null
-
-    fun attachSideEffects(effects: TaskSideEffects) {
-        this.sideEffects = effects
-    }
+    private val writes = Mutex()
 
     fun observeAllTasks(): Flow<List<DdlTaskEntity>> = taskDao.observeAll()
 
     fun observeActiveTasks(): Flow<List<DdlTaskEntity>> = taskDao.observeActive()
-
-    fun observeTaskById(id: Long): Flow<DdlTaskEntity?> = taskDao.observeById(id)
 
     fun observeAlarmsForTask(taskId: Long): Flow<List<ReminderAlarmEntity>> = alarmDao.observeByTaskId(taskId)
 
@@ -44,25 +45,53 @@ class TaskRepository(
 
     suspend fun getActiveTasksSync(): List<DdlTaskEntity> = taskDao.getActiveSync()
 
-    suspend fun saveTask(task: DdlTaskEntity): Long {
-        val now = System.currentTimeMillis()
-        val id = if (task.id == 0L) {
-            taskDao.insert(task.copy(createdAt = now, updatedAt = now))
-        } else {
-            taskDao.update(task.copy(updatedAt = now))
-            task.id
+    // Serialize the commit and reminder changes so an older edit cannot re-arm a completed task.
+    private suspend fun mutate(block: suspend (MutableSet<Long>) -> Unit) = writes.withLock {
+        val changed = linkedSetOf<Long>()
+        transaction { block(changed) }
+        if (changed.isNotEmpty()) withContext(NonCancellable) {
+            for (id in changed) {
+                val task = checkNotNull(taskDao.getById(id))
+                if (task.status == TaskStatus.PENDING || task.status == TaskStatus.NEEDS_REVIEW) {
+                    sideEffects.syncAlarmsForTask(task)
+                } else {
+                    sideEffects.cancelAlarmsForTask(id)
+                }
+            }
+            sideEffects.refreshWidgets()
         }
-        val persisted = taskDao.getById(id) ?: task.copy(id = id, updatedAt = now)
-        if (persisted.status == TaskStatus.PENDING || persisted.status == TaskStatus.NEEDS_REVIEW) {
-            sideEffects?.syncAlarmsForTask(persisted)
-        } else {
-            sideEffects?.cancelAlarmsForTask(persisted.id)
-        }
-        sideEffects?.refreshWidgets()
-        return id
     }
 
-    suspend fun upsertCapturedTask(
+    private suspend fun persist(task: DdlTaskEntity): Long {
+        require(task.title.isNotBlank()) { "请填写任务标题" }
+        val now = System.currentTimeMillis()
+        if (task.id == 0L) return taskDao.insert(task.copy(createdAt = now, updatedAt = now))
+        taskDao.update(task.copy(updatedAt = now))
+        return task.id
+    }
+
+    suspend fun saveEdit(original: DdlTaskEntity, draft: DdlTaskEntity) = mutate { changed ->
+        require(draft.id == original.id)
+        if (original.id != 0L) {
+            check(taskDao.getById(original.id) == original) { "任务已更新，请重新打开后再编辑" }
+        }
+        changed += persist(draft)
+    }
+
+    suspend fun saveCaptured(candidates: List<ParsedTaskCandidate>): List<Pair<Long, LogDecision>> {
+        require(candidates.isNotEmpty())
+        val results = mutableListOf<Pair<Long, LogDecision>>()
+        mutate { changed ->
+            for (candidate in candidates) {
+                val result = mergeCaptured(candidate.task, candidate.isExtensionUpdate)
+                results += result
+                if (result.second != LogDecision.DUPLICATE) changed += result.first
+            }
+        }
+        return results
+    }
+
+    private suspend fun mergeCaptured(
         candidate: DdlTaskEntity,
         isExtensionUpdate: Boolean
     ): Pair<Long, LogDecision> {
@@ -72,7 +101,8 @@ class TaskRepository(
 
         if (existing != null) {
             val shouldUpdate = isExtensionUpdate ||
-                candidate.deadlineEpochMillis != existing.deadlineEpochMillis ||
+                (candidate.isDeadlineConfirmed && (!existing.isDeadlineConfirmed ||
+                    candidate.deadlineEpochMillis != existing.deadlineEpochMillis)) ||
                 (candidate.submissionRequirement.length > existing.submissionRequirement.length) ||
                 (candidate.sourceUrl.isNotBlank() && existing.sourceUrl.isBlank()) ||
                 (candidate.sourceChatName.isNotBlank() && existing.sourceChatName != candidate.sourceChatName) ||
@@ -84,6 +114,8 @@ class TaskRepository(
             val merged = existing.copy(
                 deadlineEpochMillis = if (candidate.isDeadlineConfirmed) candidate.deadlineEpochMillis else existing.deadlineEpochMillis,
                 isDeadlineConfirmed = existing.isDeadlineConfirmed || candidate.isDeadlineConfirmed,
+                status = if (candidate.isDeadlineConfirmed && existing.status == TaskStatus.NEEDS_REVIEW)
+                    TaskStatus.PENDING else existing.status,
                 locationOrPlatform = candidate.locationOrPlatform.ifBlank { existing.locationOrPlatform },
                 submissionRequirement = candidate.submissionRequirement.ifBlank { existing.submissionRequirement },
                 sourceUrl = candidate.sourceUrl.ifBlank { existing.sourceUrl },
@@ -92,81 +124,77 @@ class TaskRepository(
                 rawMessage = if (candidate.rawMessage.length > existing.rawMessage.length) candidate.rawMessage else existing.rawMessage,
                 updatedAt = System.currentTimeMillis()
             )
-            saveTask(merged)
+            persist(merged)
             return merged.id to LogDecision.UPDATED
         }
 
         if (isExtensionUpdate && candidate.courseName.isNotBlank()) {
-            val sameCourse = taskDao.findActiveByCourse(candidate.courseName).firstOrNull()
+            val matches = taskDao.findActiveByCourse(candidate.courseName)
+            val sameCourse = matches.singleOrNull { it.title == candidate.title } ?: matches.singleOrNull()
             if (sameCourse != null && candidate.isDeadlineConfirmed) {
                 val extended = sameCourse.copy(
                     deadlineEpochMillis = candidate.deadlineEpochMillis,
                     isDeadlineConfirmed = true,
+                    status = TaskStatus.PENDING,
                     sourceChatName = candidate.sourceChatName.ifBlank { sameCourse.sourceChatName },
                     rawMessage = "${sameCourse.rawMessage}\n[延期更新] ${candidate.rawMessage}".trim(),
                     updatedAt = System.currentTimeMillis()
                 )
-                saveTask(extended)
+                persist(extended.withCaptureFingerprint())
                 return extended.id to LogDecision.UPDATED
             }
         }
 
-        val newId = saveTask(candidate)
+        val newId = persist(candidate)
         return newId to LogDecision.CREATED
     }
 
-    suspend fun markCompleted(taskId: Long) {
-        taskDao.updateStatus(taskId, TaskStatus.COMPLETED, System.currentTimeMillis())
-        sideEffects?.cancelAlarmsForTask(taskId)
-        sideEffects?.refreshWidgets()
+    suspend fun markCompleted(taskId: Long) = setStatus(taskId, TaskStatus.COMPLETED)
+
+    suspend fun reopenTask(taskId: Long) = setStatus(taskId, TaskStatus.PENDING)
+
+    suspend fun dismissTask(taskId: Long) = setStatus(taskId, TaskStatus.DISMISSED)
+
+    private suspend fun setStatus(id: Long, status: TaskStatus) = mutate { changed ->
+        val task = taskDao.getById(id) ?: return@mutate
+        val next = if (status == TaskStatus.PENDING && !task.isDeadlineConfirmed) TaskStatus.NEEDS_REVIEW else status
+        if (task.status != next) {
+            taskDao.updateStatus(id, next, System.currentTimeMillis())
+            changed += id
+        }
     }
 
-    suspend fun reopenTask(taskId: Long) {
-        val existing = taskDao.getById(taskId) ?: return
-        val updated = existing.copy(status = TaskStatus.PENDING, updatedAt = System.currentTimeMillis())
-        taskDao.update(updated)
-        sideEffects?.syncAlarmsForTask(updated)
-        sideEffects?.refreshWidgets()
+    suspend fun confirmReviewTasks(ids: List<Long>) = mutate { changed ->
+        for (id in ids) {
+            val task = taskDao.getById(id) ?: continue
+            if (task.status != TaskStatus.NEEDS_REVIEW) continue
+            persist(task.copy(status = TaskStatus.PENDING, isDeadlineConfirmed = true))
+            changed += id
+        }
     }
 
-    suspend fun confirmReviewTask(taskId: Long) {
-        val existing = taskDao.getById(taskId) ?: return
-        val updated = existing.copy(
-            status = TaskStatus.PENDING,
-            isDeadlineConfirmed = true,
-            updatedAt = System.currentTimeMillis()
-        )
-        taskDao.update(updated)
-        sideEffects?.syncAlarmsForTask(updated)
-        sideEffects?.refreshWidgets()
+    suspend fun deleteTask(taskId: Long) = writes.withLock {
+        withContext(NonCancellable) {
+            sideEffects.cancelAlarmsForTask(taskId)
+            taskDao.deleteById(taskId)
+            sideEffects.refreshWidgets()
+        }
     }
 
-    suspend fun dismissTask(taskId: Long) {
-        taskDao.updateStatus(taskId, TaskStatus.DISMISSED, System.currentTimeMillis())
-        sideEffects?.cancelAlarmsForTask(taskId)
-        sideEffects?.refreshWidgets()
-    }
-
-    suspend fun deleteTask(taskId: Long) {
-        sideEffects?.cancelAlarmsForTask(taskId)
-        taskDao.deleteById(taskId)
-        sideEffects?.refreshWidgets()
-    }
-
-    suspend fun clearCompletedTasks(): Int {
+    suspend fun clearCompletedTasks(): Int = writes.withLock {
         val count = taskDao.deleteCompleted()
-        if (count > 0) sideEffects?.refreshWidgets()
-        return count
+        if (count > 0) sideEffects.refreshWidgets()
+        count
     }
 
     suspend fun completeOverdueTasks(nowMillis: Long = System.currentTimeMillis()): Int {
-        val overdueIds = taskDao.getOverdueActiveIds(nowMillis)
-        overdueIds.forEach { id ->
-            taskDao.updateStatus(id, TaskStatus.COMPLETED, nowMillis)
-            sideEffects?.cancelAlarmsForTask(id)
+        var count = 0
+        mutate { changed ->
+            changed += taskDao.getOverdueActiveIds(nowMillis)
+            for (id in changed) taskDao.updateStatus(id, TaskStatus.COMPLETED, nowMillis)
+            count = changed.size
         }
-        if (overdueIds.isNotEmpty()) sideEffects?.refreshWidgets()
-        return overdueIds.size
+        return count
     }
 
     suspend fun isRecentRawDuplicate(contentHash: String, windowMillis: Long = 10 * 60 * 1000L): Boolean {

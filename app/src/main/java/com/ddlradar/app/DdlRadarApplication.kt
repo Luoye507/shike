@@ -1,6 +1,8 @@
 package com.ddlradar.app
 
 import android.app.Application
+import android.util.Log
+import com.ddlradar.app.data.prefs.CryptoKeystoreException
 import com.ddlradar.app.di.AppContainer
 import com.ddlradar.app.reminder.DailyDigestScheduler
 import com.ddlradar.app.widget.WidgetRefresher
@@ -22,7 +24,13 @@ class DdlRadarApplication : Application() {
         container.notificationHelper.ensureChannelsCreated()
         WidgetRefresher.schedulePeriodicRefresh(this)
         appScope.launch {
-            container.settingsRepository.clearLegacyAiSettings()
+            try {
+                container.settingsRepository.clearLegacyAiSettings()
+            } catch (error: CryptoKeystoreException) {
+                Log.w("Shike", "Legacy key cleanup failed, will retry on next launch", error)
+            }
+        }
+        appScope.launch {
             container.platformRepository.ensureSeeded()
             container.reminderScheduler.rescheduleAllActiveAlarms()
             runCatching {

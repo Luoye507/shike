@@ -7,10 +7,6 @@ import android.util.Log
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.ddlradar.app.DdlRadarApplication
-import com.ddlradar.app.data.db.RawNotificationLogEntity
-import com.ddlradar.app.data.model.LogDecision
-import com.ddlradar.app.data.model.PlatformType
-import com.ddlradar.app.parser.ExtractionOutcome
 import com.ddlradar.app.parser.HashingUtils
 import com.ddlradar.app.parser.IncomingMessage
 import com.ddlradar.app.parser.PlatformMatcher
@@ -96,121 +92,7 @@ class DdlNotificationListenerService : NotificationListenerService() {
     }
 
     private suspend fun handleIncomingNotification(incoming: IncomingMessage) {
-        val packageName = incoming.packageName
-        val title = incoming.title
-        val content = incoming.content
-        val postedAtMillis = incoming.postedAtMillis
-        val notificationKey = incoming.notificationKey
-        val app = applicationContext as? DdlRadarApplication ?: return
-        val container = app.container
-        val platforms = container.platformRepository.getAll()
-
-        // Only process notifications from enabled Native Apps with listenNotifications = true
-        val watchedApp = platforms.firstOrNull {
-            it.type == PlatformType.NATIVE_APP &&
-                it.isEnabled &&
-                it.listenNotifications &&
-                it.packageName.equals(packageName, ignoreCase = true)
-        } ?: return
-
-        val normalizedHash = HashingUtils.sha256("$packageName|${title.trim()}|${content.trim()}")
-        if (container.taskRepository.isRecentRawDuplicate(normalizedHash)) {
-            return
-        }
-
-        val settings = container.settingsRepository.getSettingsSnapshot()
-        val message = incoming.copy(appLabel = watchedApp.name)
-
-        val outcome = container.extractionPipeline.extract(
-            message = message,
-            platforms = platforms,
-            settings = settings
-        )
-
-        when (outcome) {
-            is ExtractionOutcome.Success -> {
-                var firstTaskId: Long? = null
-                var finalDecision = LogDecision.DUPLICATE
-                var createdOrUpdatedCount = 0
-                outcome.candidates.forEach { cand ->
-                    val (taskId, decision) = container.taskRepository.upsertCapturedTask(
-                        candidate = cand.task,
-                        isExtensionUpdate = cand.isExtensionUpdate
-                    )
-                    if (firstTaskId == null) firstTaskId = taskId
-                    if (decision == LogDecision.CREATED || decision == LogDecision.UPDATED) {
-                        createdOrUpdatedCount++
-                        finalDecision = decision
-                        if (settings.reminderSettings.notifyOnAutoCapture && createdOrUpdatedCount <= 3) {
-                            val saved = container.taskRepository.getTaskById(taskId)
-                            if (saved != null) {
-                                container.notificationHelper.showAutoCapturedNotification(saved, decision == LogDecision.UPDATED)
-                            }
-                        }
-                    }
-                }
-                val note = if (outcome.candidates.size > 1) {
-                    "批量提取 ${outcome.candidates.size} 条 DDL（入库/更新 $createdOrUpdatedCount 条）"
-                } else {
-                    outcome.candidate.summaryNote
-                }
-                container.taskRepository.insertRawLog(
-                    RawNotificationLogEntity(
-                        packageName = packageName,
-                        appLabel = watchedApp.name,
-                        title = title,
-                        content = content,
-                        postedAtMillis = postedAtMillis,
-                        contentHash = normalizedHash,
-                        decision = finalDecision,
-                        rejectReason = note,
-                        linkedTaskId = firstTaskId,
-                        notificationKey = notificationKey
-                    )
-                )
-            }
-
-            is ExtractionOutcome.RejectedByNoise -> {
-                container.taskRepository.insertRawLog(
-                    RawNotificationLogEntity(
-                        packageName = packageName,
-                        appLabel = watchedApp.name,
-                        title = title,
-                        content = content,
-                        postedAtMillis = postedAtMillis,
-                        contentHash = normalizedHash,
-                        decision = LogDecision.REJECTED_NOISE,
-                        rejectReason = outcome.reason,
-                        notificationKey = notificationKey
-                    )
-                )
-            }
-
-            is ExtractionOutcome.Failed -> {
-                var linkedId: Long? = null
-                outcome.fallbackCandidates.forEach { fallback ->
-                    val (taskId, _) = container.taskRepository.upsertCapturedTask(
-                        candidate = fallback.task,
-                        isExtensionUpdate = fallback.isExtensionUpdate
-                    )
-                    if (linkedId == null) linkedId = taskId
-                }
-                container.taskRepository.insertRawLog(
-                    RawNotificationLogEntity(
-                        packageName = packageName,
-                        appLabel = watchedApp.name,
-                        title = title,
-                        content = content,
-                        postedAtMillis = postedAtMillis,
-                        contentHash = normalizedHash,
-                        decision = LogDecision.REJECTED_NOISE,
-                        rejectReason = outcome.reason,
-                        linkedTaskId = linkedId,
-                        notificationKey = notificationKey
-                    )
-                )
-            }
-        }
+        (applicationContext as DdlRadarApplication).container.capture.receive(incoming)
     }
 
     private data class ExtractedText(

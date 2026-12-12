@@ -1,4 +1,5 @@
 import java.security.MessageDigest
+import java.util.zip.ZipFile
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -20,8 +21,8 @@ android {
         applicationId = "com.ddlradar.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.7.0"
+        versionCode = 13
+        versionName = "1.8.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -103,50 +104,45 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
 }
 
-// Guard against AGP incremental APK caching on Windows non-ASCII paths and emit versioned APK copy
+// Keep AGP's previous APK intact for incremental packaging.
 tasks.matching { it.name == "packageDebug" }.configureEach {
-    doFirst {
-        val debugDir = layout.buildDirectory.dir("outputs/apk/debug").get().asFile
-        val staleApk = File(debugDir, "app-debug.apk")
-        if (staleApk.exists()) {
-            staleApk.delete()
-        }
-    }
     doLast {
         val debugDir = layout.buildDirectory.dir("outputs/apk/debug").get().asFile
         val builtApk = File(debugDir, "app-debug.apk")
-        val vCode = android.defaultConfig.versionCode ?: 1
-        val vName = android.defaultConfig.versionName ?: "1.0.0"
+        val vName = requireNotNull(android.defaultConfig.versionName)
         val versionCode = android.defaultConfig.versionCode ?: error("versionCode is required")
         val displayApkName = "Shike-v$vName-c$versionCode-debug.apk"
         val versionedApk = File(debugDir, displayApkName)
-        if (builtApk.exists()) {
-            builtApk.copyTo(versionedApk, overwrite = true)
-            val digest = MessageDigest.getInstance("SHA-256")
-            versionedApk.inputStream().use { input ->
-                val buf = ByteArray(16 * 1024)
-                while (true) {
-                    val read = input.read(buf)
-                    if (read < 0) break
-                    digest.update(buf, 0, read)
-                }
+        ZipFile(builtApk).use { apk ->
+            for (entry in listOf("AndroidManifest.xml", "classes.dex", "resources.arsc")) {
+                checkNotNull(apk.getEntry(entry)) { "Incomplete debug APK: missing $entry" }
             }
-            val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
-            val publishedAt = ZonedDateTime.now(ZoneId.of("Asia/Shanghai"))
-                .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
-            val updateJson = """
-                {
-                  "versionCode": $vCode,
-                  "versionName": "$vName",
-                  "apkUrl": "$displayApkName",
-                  "fileSizeBytes": ${versionedApk.length()},
-                  "sha256": "$sha256",
-                  "forceUpdate": false,
-                  "publishedAt": "$publishedAt",
-                  "changelog": "1. 新增「每日 DDL 早报」定时通知（支持自定义 7:00/8:00/9:00/12:00/20:00 推送与一键预览，今明无任务时静默不打扰）\n2. 升级中文时间解析引擎：修复「今晚12点 / 晚上12点 / 明晚零点」误判为中午的边界 Bug，新增「3天内 / 一周内 / 2小时内 / 半小时内 / 下个月5号 / 本周末 / 下周末」相对时间识别\n3. 全应用 6 大页面体验与防误操作升级：详情页新增来源群名编辑、快捷截止时间、深色模式高对比适配、删除与未保存修改防误退确认；本地识别支持示例一键体验与逐条编辑/移除；看板补齐已逾期一键归档与清空已完成；收件箱支持批量确认与日志分类筛选；设置页恢复模拟通知全链路测试"
-                }
-            """.trimIndent()
-            File(debugDir, "update.json").writeText(updateJson, Charsets.UTF_8)
         }
+        builtApk.copyTo(versionedApk, overwrite = true)
+        val digest = MessageDigest.getInstance("SHA-256")
+        versionedApk.inputStream().use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val read = input.read(buf)
+                if (read < 0) break
+                digest.update(buf, 0, read)
+            }
+        }
+        val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
+        val publishedAt = ZonedDateTime.now(ZoneId.of("Asia/Shanghai"))
+            .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+        val updateJson = """
+            {
+              "versionCode": $versionCode,
+              "versionName": "$vName",
+              "apkUrl": "$displayApkName",
+              "fileSizeBytes": ${versionedApk.length()},
+              "sha256": "$sha256",
+              "forceUpdate": false,
+              "publishedAt": "$publishedAt",
+              "changelog": "1. 重写任务首页与导航，简化待办查看、新增、编辑和完成流程。\n2. 调整本地通知捕获和粘贴识别，保存前可检查并修改任务。\n3. 整理提醒和应用内更新入口，保持离线识别与本地数据存储。\n4. 更新应用图标与项目首页。"
+            }
+        """.trimIndent()
+        File(debugDir, "update.json").writeText(updateJson, Charsets.UTF_8)
     }
 }

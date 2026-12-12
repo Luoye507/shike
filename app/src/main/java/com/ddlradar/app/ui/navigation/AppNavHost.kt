@@ -1,8 +1,15 @@
 package com.ddlradar.app.ui.navigation
 
+import android.widget.Toast
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Settings
@@ -15,7 +22,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -23,6 +29,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -31,13 +40,19 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.ddlradar.app.IncomingNavigationEvent
-import com.ddlradar.app.data.model.TaskStatus
+import com.ddlradar.app.data.db.DdlTaskEntity
+import com.ddlradar.app.data.db.RawNotificationLogEntity
 import com.ddlradar.app.di.AppContainer
+import com.ddlradar.app.ui.TasksViewModel
 import com.ddlradar.app.ui.common.AppUpdateDialog
+import com.ddlradar.app.ui.common.endOfDay
 import com.ddlradar.app.ui.dashboard.DashboardScreen
 import com.ddlradar.app.ui.detail.TaskDetailScreen
+import com.ddlradar.app.ui.detail.TaskEditor
 import com.ddlradar.app.ui.inbox.InboxScreen
+import com.ddlradar.app.ui.parse.ParseEditor
 import com.ddlradar.app.ui.parse.QuickParseScreen
+import com.ddlradar.app.ui.parse.resolveParseShare
 import com.ddlradar.app.ui.platforms.PlatformManagerScreen
 import com.ddlradar.app.ui.settings.SettingsScreen
 import com.ddlradar.app.update.UpdateCheckResult
@@ -51,6 +66,7 @@ private object Routes {
     const val PARSE = "parse"
     const val SETTINGS = "settings"
     const val PLATFORMS = "platforms"
+    const val NEW = "new"
     const val DETAIL = "task_detail/{taskId}"
     fun detail(taskId: Long) = "task_detail/$taskId"
 }
@@ -71,13 +87,18 @@ fun DdlRadarApp(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
 
-    val allTasks by container.taskRepository.observeAllTasks().collectAsState(initial = emptyList())
-    val reviewCount = remember(allTasks) { allTasks.count { it.status == TaskStatus.NEEDS_REVIEW } }
-
+    val context = LocalContext.current
+    val model = viewModel {
+        TasksViewModel(container.taskRepository, container.platformRepository, container.settingsRepository)
+    }
+    val state = model.state.collectAsStateWithLifecycle().value ?: return
+    val reviewCount = state.review.size
     val scope = rememberCoroutineScope()
-    var pendingShareSubject by remember { mutableStateOf<String?>(null) }
-    var pendingShareText by remember { mutableStateOf<String?>(null) }
-    var pendingShareImageUri by remember { mutableStateOf<String?>(null) }
+    var share by remember { mutableStateOf<IncomingNavigationEvent?>(null) }
+    var sourceLog by remember { mutableStateOf<RawNotificationLogEntity?>(null) }
+    LaunchedEffect(model) {
+        model.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+    }
     var startupUpdateRelease by remember { mutableStateOf<UpdateReleaseInfo?>(null) }
 
     // Silent startup update check (runs once per session if user configured an update feed)
@@ -107,28 +128,37 @@ fun DdlRadarApp(
             !event.sharedText.isNullOrBlank() ||
                 !event.sharedSubject.isNullOrBlank() ||
                 !event.sharedImageUri.isNullOrBlank() -> {
-                pendingShareSubject = event.sharedSubject
-                pendingShareText = event.sharedText
-                pendingShareImageUri = event.sharedImageUri
-                navController.navigate(Routes.PARSE) {
-                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                    launchSingleTop = true
-                }
+                share = event
+                sourceLog = null
+                navController.navigate(Routes.PARSE)
             }
         }
         onConsumeEvent()
     }
 
     val tabs = listOf(
-        BottomTab(Routes.DASHBOARD, "看板", Icons.Rounded.Dashboard),
+        BottomTab(Routes.DASHBOARD, "任务", Icons.Rounded.Dashboard),
         BottomTab(Routes.INBOX, "收件箱", Icons.Rounded.Inbox),
-        BottomTab(Routes.PARSE, "本地识别", Icons.Rounded.EditNote),
         BottomTab(Routes.SETTINGS, "设置", Icons.Rounded.Settings)
     )
+
+    val back: () -> Unit = { navController.popBackStack() }
+    val open: (Long) -> Unit = { navController.navigate(Routes.detail(it)) }
+    val home: () -> Unit = {
+        navController.navigate(Routes.DASHBOARD) {
+            popUpTo(Routes.DASHBOARD) { inclusive = true }
+        }
+    }
+    val parse: (RawNotificationLogEntity?) -> Unit = {
+        share = null
+        sourceLog = it
+        navController.navigate(Routes.PARSE)
+    }
 
     val showBottomBar = currentRoute in tabs.map { it.route }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             if (showBottomBar) {
                 NavigationBar {
@@ -164,66 +194,47 @@ fun DdlRadarApp(
         NavHost(
             navController = navController,
             startDestination = Routes.DASHBOARD,
-            modifier = Modifier.padding(innerPadding)
+            modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
+            enterTransition = { fadeIn(tween(180)) + scaleIn(tween(220), initialScale = .98f) },
+            exitTransition = { fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .99f) }
         ) {
             composable(Routes.DASHBOARD) {
-                DashboardScreen(
-                    container = container,
-                    onOpenTask = { id -> navController.navigate(Routes.detail(id)) },
-                    onNavigateToParse = {
-                        navController.navigate(Routes.PARSE) {
-                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                            launchSingleTop = true
-                        }
-                    },
-                    onNavigateToInbox = {
-                        navController.navigate(Routes.INBOX) {
-                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                            launchSingleTop = true
-                        }
-                    },
-                    onNavigateToPlatforms = { navController.navigate(Routes.PLATFORMS) }
-                )
+                DashboardScreen(state, model, open, { navController.navigate(Routes.NEW) }, { parse(null) },
+                    { navController.navigate(Routes.INBOX) }, { navController.navigate(Routes.PLATFORMS) })
             }
-
             composable(Routes.INBOX) {
-                InboxScreen(
-                    container = container,
-                    onOpenTask = { id -> navController.navigate(Routes.detail(id)) }
-                )
+                InboxScreen(state, model, open, parse)
             }
-
             composable(Routes.PARSE) {
-                QuickParseScreen(
-                    container = container,
-                    prefillSubject = pendingShareSubject,
-                    prefillText = pendingShareText,
-                    prefillImageUri = pendingShareImageUri,
-                    onClearPrefill = {
-                        pendingShareSubject = null
-                        pendingShareText = null
-                        pendingShareImageUri = null
-                    },
-                    onSavedAndOpenTask = { id -> navController.navigate(Routes.detail(id)) },
-                    onBatchSavedGoDashboard = {
-                        navController.navigate(Routes.DASHBOARD) {
-                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                            launchSingleTop = true
-                        }
-                    },
-                )
+                val editor = viewModel {
+                    ParseEditor(container.capture,
+                        resolveParseShare(share?.sharedSubject, share?.sharedText, share?.sharedImageUri), sourceLog)
+                }
+                QuickParseScreen(editor, back, home)
+            }
+            composable(Routes.NEW) {
+                val editor = viewModel {
+                    TaskEditor(container.taskRepository, DdlTaskEntity(
+                        title = "", courseName = "", deadlineEpochMillis = endOfDay(1),
+                        strongReminderEnabled = state.settings.reminderSettings.globalStrongReminderEnabled
+                    ))
+                }
+                TaskDetailScreen(editor, state.platforms, back, home)
             }
 
             composable(Routes.SETTINGS) {
                 SettingsScreen(
                     container = container,
+                    settings = state.settings,
+                    platforms = state.platforms,
                     onOpenPlatformManager = { navController.navigate(Routes.PLATFORMS) }
                 )
             }
 
             composable(Routes.PLATFORMS) {
                 PlatformManagerScreen(
-                    container = container,
+                    repository = container.platformRepository,
+                    allPlatforms = state.platforms,
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -232,12 +243,14 @@ fun DdlRadarApp(
                 route = Routes.DETAIL,
                 arguments = listOf(navArgument("taskId") { type = NavType.LongType })
             ) { entry ->
-                val id = entry.arguments?.getLong("taskId") ?: -1L
-                TaskDetailScreen(
-                    taskId = id,
-                    container = container,
-                    onBack = { navController.popBackStack() }
-                )
+                val id = requireNotNull(entry.arguments).getLong("taskId")
+                val task = state.tasks.find { it.id == id }
+                if (task == null) {
+                    LaunchedEffect(id) { back() }
+                } else {
+                    val editor = viewModel { TaskEditor(container.taskRepository, task) }
+                    TaskDetailScreen(editor, state.platforms, back, back)
+                }
             }
         }
     }

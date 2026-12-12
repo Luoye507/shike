@@ -1,6 +1,8 @@
 package com.ddlradar.app.di
 
 import android.content.Context
+import androidx.room.withTransaction
+import com.ddlradar.app.service.TaskCapture
 import com.ddlradar.app.data.db.DdlDatabase
 import com.ddlradar.app.data.db.DdlTaskEntity
 import com.ddlradar.app.data.prefs.SettingsRepository
@@ -18,13 +20,6 @@ class AppContainer(private val appContext: Context) {
     val database: DdlDatabase = DdlDatabase.create(appContext)
     val settingsRepository: SettingsRepository = SettingsRepository(appContext)
     val platformRepository: PlatformRepository = PlatformRepository(database.platformDao())
-    val taskRepository: TaskRepository = TaskRepository(
-        taskDao = database.ddlTaskDao(),
-        alarmDao = database.reminderAlarmDao(),
-        logDao = database.rawNotificationLogDao()
-    )
-
-    val extractionPipeline: HybridExtractionPipeline = HybridExtractionPipeline()
     val appUpdateManager: AppUpdateManager = AppUpdateManager()
 
     val notificationHelper: NotificationHelper = NotificationHelper(appContext)
@@ -36,8 +31,12 @@ class AppContainer(private val appContext: Context) {
         notificationHelper = notificationHelper
     )
 
-    init {
-        taskRepository.attachSideEffects(object : TaskSideEffects {
+    val taskRepository: TaskRepository = TaskRepository(
+        taskDao = database.ddlTaskDao(),
+        alarmDao = database.reminderAlarmDao(),
+        logDao = database.rawNotificationLogDao(),
+        transaction = { block -> database.withTransaction { block() } },
+        sideEffects = object : TaskSideEffects {
             override suspend fun syncAlarmsForTask(task: DdlTaskEntity) {
                 reminderScheduler.syncAlarmsForTask(task)
             }
@@ -49,6 +48,7 @@ class AppContainer(private val appContext: Context) {
             override suspend fun refreshWidgets() {
                 WidgetRefresher.refreshAll(appContext)
             }
-        })
-    }
+        }
+    )
+    val capture = TaskCapture(platformRepository, settingsRepository, taskRepository, HybridExtractionPipeline(), notificationHelper)
 }
